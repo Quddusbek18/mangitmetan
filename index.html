@@ -440,6 +440,15 @@ let currentStation = null;
 const BRANCHES = [{id:'mangit', name:'Мангит'}, {id:'mega', name:'Мега'}];
 const BRANCH_KEY = 'mm_branch';
 const BRANCH_SCOPED = ['entries','benzinEntries','benzinDeliveries','otherExpenses','dispensers'];
+// 005_branch_settings.sql: нарх, доимий харажат ва ходимлар ҳам филиалга боғланади
+const BRANCH_SCOPED_SETTINGS = ['prices','fuelPrices','fixedCosts','employees'];
+function settingsBranchOn(){
+  if(!branchesOn()) return false;
+  const r = state.raw && state.raw.fuelPrices;
+  return !!(r && r.length && Object.prototype.hasOwnProperty.call(r[0],'branch'));
+}
+function sbField(){ return settingsBranchOn() ? { branch: curBranch() } : {}; }
+function sbConflict(cols){ return settingsBranchOn() ? cols+',branch' : cols; }
 function branchesOn(){ return !!(state.profile && Object.prototype.hasOwnProperty.call(state.profile,'branch')); }
 function branchName(id){ const b = BRANCHES.find(x=>x.id===id); return b ? b.name : id; }
 function allowedBranches(){
@@ -459,10 +468,15 @@ function isMainBranch(){ return curBranch()==='mangit'; }
 // Янги ёзувга қўшиладиган филиал майдони (миграциясиз — бўш, хато бермайди)
 function branchField(){ return branchesOn() ? { branch: curBranch() } : {}; }
 function applyBranchScope(){
-  if(!state.raw){ state.raw = {}; BRANCH_SCOPED.concat(['deliveries','benzinCompanySales']).forEach(k=>{ state.raw[k] = state[k] || []; }); }
+  if(!state.raw){ state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries']).forEach(k=>{ state.raw[k] = state[k] || []; }); }
   const on = branchesOn(), b = curBranch();
   const inB = r => !on || (r.branch||'mangit')===b;
   BRANCH_SCOPED.forEach(k=>{ state[k] = state.raw[k].filter(inB); });
+  // Созламалар: 005 миграцияси қилинган бўлсагина филиал бўйича ажратилади
+  const sOn = settingsBranchOn();
+  BRANCH_SCOPED_SETTINGS.forEach(k=>{ state[k] = sOn ? state.raw[k].filter(inB) : state.raw[k]; });
+  { const ids = new Set(state.employees.map(e=>e.id));
+    state.employeeSalaries = sOn ? state.raw.employeeSalaries.filter(x=>ids.has(x.employee_id)) : state.raw.employeeSalaries; }
   if(on){
     // Филиали номаълум (юкланмаган эски) ёзувлар 'mangit' деб ҳисобланади
     const eBr = {}; state.raw.entries.forEach(e=>{ eBr[e.id] = e.branch||'mangit'; });
@@ -533,8 +547,33 @@ function megaSubnavHtml(){
   const defs = {metan:'overview', benzin:'bz_reports', propan:'pr_home'};
   const names = {metan:'Метан', benzin:'Бензин', propan:'Пропан'};
   const chips = ['metan','benzin','propan'].filter(st=>tabsForRole(role,st,'mega').length).map(st=>
-    `<button class="mega-chip${st===currentStation?' active':''}" onclick="goToStationTab('${st}','${defs[st]}','mega')">${names[st]}</button>`).join('');
+    `<button class="mega-chip${st===currentStation?' active':''}" onclick="megaChipGo('${st}')">${names[st]}</button>`).join('');
   return `<div class="mega-subnav"><span class="mega-subnav-title">Мега тармоқ:</span>${chips}</div>`;
+}
+// Мега ичида Метан/Бензин/Пропан чипини босганда — ШУ тур бўлимда қолиш
+// (масалан Созламалардан Бензинга ўтсангиз — Бензин созламалари очилади,
+// "Умумий"/ҳисобот саҳифасига ташлаб юборилмайди).
+function megaChipGo(st){
+  const defs = {metan:'overview', benzin:'bz_reports', propan:'pr_home'};
+  const kinds = [
+    {metan:'settings', benzin:'bz_settings'},
+    {metan:'reports',  benzin:'bz_reports'},
+    {metan:'expenses', benzin:'bz_expenses'},
+    {metan:'salaries', benzin:'bz_salaries'},
+    {metan:'entry',    benzin:'bz_daily'}
+  ];
+  let tab = defs[st];
+  const kind = kinds.find(k=> k[currentStation]===activeTab);
+  if(kind && kind[st] && tabsForRole(state.profile.role, st, 'mega').some(t=>t[0]===kind[st])) tab = kind[st];
+  goToStationTab(st, tab, 'mega');
+}
+function settingsBannerHtml(station){
+  if(!branchesOn()) return '';
+  const place = placeName(station);
+  const shared = settingsBranchOn()
+    ? 'Нарх, доимий харажат ва ойликлар фақат шу жой учун. Солиқ ставкалари (НДС, ижтимоий, фойда) барча жойлар учун умумий.'
+    : '⚠ Созламалар ҳали жойлар бўйича ажратилмаган (005_branch_settings.sql ишга туширилмаган) — ҳозир ҳамма жой учун умумий.';
+  return `<div class="card" style="border-left:4px solid var(--accent,#2b7a5b);margin-bottom:10px"><b>Созламалар: ${esc(place)}</b><p class="hint" style="margin:4px 0 0">${shared}</p></div>`;
 }
 function placeGroups(role){
   const ico = p => stationIconSvg(p).replace('<svg ','<svg class="tab-icon" width="17" height="17" ');
@@ -1104,7 +1143,7 @@ async function loadAll(){
   state.entryEditLog = entryEditLog.data || [];
   state.bankTx = bankTx.data || [];
   state.projectNotes = projectNotes.data || [];
-  state.raw = {}; BRANCH_SCOPED.concat(['deliveries','benzinCompanySales']).forEach(k=>{ state.raw[k] = state[k] || []; });
+  state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries']).forEach(k=>{ state.raw[k] = state[k] || []; });
   if(!state.branch) initBranch();
   applyBranchScope();
   await loadFillsData();
@@ -1135,7 +1174,7 @@ function taxFor(dateStr){
 function fixedCostFor(dateStr, station){
   station = station || 'metan';
   // Мега учун доимий харажат ва ойликлар ҳозирча киритилмаган (кейинги босқич) — 0
-  if(!isMainBranch()) return {salary:0, bank_loan_interest:0, land_property_tax:0, electricity_tariff:0};
+  if(!isMainBranch() && !settingsBranchOn()) return {salary:0, bank_loan_interest:0, land_property_tax:0, electricity_tariff:0};
   const rows = state.fixedCosts.filter(f=> (f.station||'metan')===station );
   let best = rows[0] || {salary:0, bank_loan_interest:0, land_property_tax:0, electricity_tariff:0};
   rows.forEach(f=>{ if(f.effective_date <= dateStr) best = f; });
@@ -4068,6 +4107,7 @@ function tplSettings(){
   const curTax = latestByDate(state.taxRates);
   const curFixed = latestByDate(state.fixedCosts);
   return `
+  ${settingsBannerHtml('metan')}
   ${pushSubscribeCardHtml()}
   <div class="card group-settings">
     <div class="section-title">
@@ -4216,13 +4256,14 @@ function openFixedCostDetail(effDate){
 async function addPrice(){
   if(!document.getElementById('np_confirm').checked){ toast("Аввал тасдиқланг"); return; }
   const { error } = await sb.from('prices').upsert({
+    ...sbField(),
     effective_date: document.getElementById('np_date').value,
     sale_price: parseFloat(document.getElementById('np_sale').value),
     cost_price: parseFloat(document.getElementById('np_cost').value),
     excise: parseFloat(document.getElementById('np_excise').value),
     loss_coefficient: parseFloat(document.getElementById('np_loss').value)||0.986,
     created_by_name: state.profile.full_name
-  }, {onConflict:'effective_date'});
+  }, {onConflict:sbConflict('effective_date')});
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Нарх қўшилди ✓");
   closeSheet();
@@ -4246,13 +4287,14 @@ async function addFixedCost(){
   if(!document.getElementById('fc_confirm').checked){ toast("Аввал тасдиқланг"); return; }
   const { error } = await sb.from('fixed_costs').upsert({
     effective_date: document.getElementById('fc_date').value,
+    ...sbField(),
     station: 'metan',
     salary: parseFloat(document.getElementById('fc_salary').value)||0,
     bank_loan_interest: parseFloat(document.getElementById('fc_bank').value)||0,
     land_property_tax: parseFloat(document.getElementById('fc_land').value)||0,
     electricity_tariff: parseFloat(document.getElementById('fc_elec').value)||0,
     created_by_name: state.profile.full_name
-  }, {onConflict:'effective_date,station'});
+  }, {onConflict:sbConflict('effective_date,station')});
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Қиймат қўшилди ✓");
   closeSheet();
@@ -4262,13 +4304,14 @@ async function addBenzinFixedCost(){
   if(!document.getElementById('bfc_confirm').checked){ toast("Аввал тасдиқланг"); return; }
   const { error } = await sb.from('fixed_costs').upsert({
     effective_date: document.getElementById('bfc_date').value,
+    ...sbField(),
     station: 'benzin',
     salary: 0,
     bank_loan_interest: 0,
     land_property_tax: parseFloat(document.getElementById('bfc_land').value)||0,
     electricity_tariff: parseFloat(document.getElementById('bfc_elec').value)||0,
     created_by_name: state.profile.full_name
-  }, {onConflict:'effective_date,station'});
+  }, {onConflict:sbConflict('effective_date,station')});
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Қиймат қўшилди ✓");
   closeSheet();
@@ -5030,6 +5073,7 @@ async function deleteBenzinDelivery(id){
 
 function tplBenzinSettings(){
   return `
+  ${settingsBannerHtml('benzin')}
   <div class="card group-settings">
     <div class="section-title"><h2>Бензин созламалари</h2></div>
     <p class="hint">Янги ёқилғи тури, нарх ва калонкаларга қайси марка бириктирилганини шу ерда бошқарасиз.</p>
@@ -5636,9 +5680,9 @@ async function benzinRecoApply(){
   if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
   if(!confirm(`${fuelTypeName(r.ftId)} учун сотув нархи ${fmt(r.price)} сўм/л қилиб, ${r.date} санасидан бошлаб қўйилсинми?`)) return;
   const { error } = await sb.from('fuel_prices').upsert({
-    fuel_type_id: r.ftId, effective_date: r.date, sale_price: r.price, cost_price: 0, excise: r.excise,
+    ...sbField(), fuel_type_id: r.ftId, effective_date: r.date, sale_price: r.price, cost_price: 0, excise: r.excise,
     created_by_name: state.profile.full_name
-  }, {onConflict:'fuel_type_id,effective_date'});
+  }, {onConflict:sbConflict('fuel_type_id,effective_date')});
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Нарх қўйилди ✓ (калонкада ҳам ўзгартиришни унутманг)"); await loadAll(); renderTab();
 }
@@ -5714,9 +5758,9 @@ async function addFuelPrice(){
   const excise = parseFloat(document.getElementById('fp_excise').value)||0;
   if(!date || !price){ toast("Сана ва нархни киритинг"); return; }
   const { error } = await sb.from('fuel_prices').upsert({
-    fuel_type_id: fuelId, effective_date: date, sale_price: price, cost_price: cost, excise: excise,
+    ...sbField(), fuel_type_id: fuelId, effective_date: date, sale_price: price, cost_price: cost, excise: excise,
     created_by_name: state.profile.full_name
-  }, {onConflict:'fuel_type_id,effective_date'});
+  }, {onConflict:sbConflict('fuel_type_id,effective_date')});
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Нарх қўшилди ✓"); await loadAll(); renderTab();
 }
@@ -5782,7 +5826,7 @@ function employeesForStation(station){
 }
 function totalSalaryFor(monthStr, station){
   station = station || 'metan';
-  if(!isMainBranch()) return 0;
+  if(!isMainBranch() && !settingsBranchOn()) return 0;
   const list = employeesForStation(station);
   if(!list.length) return 0;
   const asOf = monthStr+'-28';
@@ -5887,7 +5931,7 @@ async function addEmployee(station){
   const name = document.getElementById('emp_name').value.trim();
   if(!name){ toast("Исмни киритинг"); return; }
   const { error } = await sb.from('employees').insert({
-    full_name: name, position: document.getElementById('emp_position').value.trim()||null,
+    ...sbField(), full_name: name, position: document.getElementById('emp_position').value.trim()||null,
     station, created_by_name: state.profile.full_name
   });
   if(error){ toast("Хатолик: "+error.message); return; }
