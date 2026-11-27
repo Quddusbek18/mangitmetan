@@ -108,6 +108,15 @@ tbody tr:hover td{background:var(--surface-2)}
 .pill.orange{background:color-mix(in srgb, var(--orange) 16%, transparent);color:var(--orange)}
 .pill.warn{background:color-mix(in srgb, var(--warn) 16%, transparent);color:var(--warn)}
 .hint{font-size:.78rem;color:var(--muted);margin-top:2px}
+.drawer-domain-header.mega{background:color-mix(in srgb, var(--good) 14%, transparent);color:var(--good)}
+.drawer-subhead{font-size:.72rem;font-weight:700;padding:10px 16px 2px;color:var(--muted)}
+.mega-subnav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
+.mega-subnav-title{font-size:.82rem;font-weight:700;color:var(--muted);margin-right:2px}
+.mega-chip{border:1px solid var(--border);background:var(--surface);color:var(--fg);padding:7px 15px;border-radius:999px;font:inherit;font-size:.86rem;font-weight:600;cursor:pointer}
+.mega-chip.active{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.domain-card.mega{border-left:3px solid var(--good)}
+.domain-card.mega .domain-card-icon{background:color-mix(in srgb, var(--good) 16%, transparent);color:var(--good)}
+.bottomnav-btn.tight span{white-space:normal;line-height:1.1;font-size:.6rem;text-align:center}
 .branch-select{font:inherit;font-size:.85rem;font-weight:600;padding:6px 8px;border-radius:10px;border:1px solid var(--border);background:var(--card,#fff);color:var(--fg)}
 .branch-tag{font-size:.8rem;font-weight:600;padding:5px 9px;border-radius:10px;border:1px solid var(--border);color:var(--muted)}
 .pl-row{display:flex;justify-content:space-between;align-items:baseline;padding:8px 2px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums;font-size:.9rem}
@@ -261,7 +270,7 @@ tbody tr:hover td{background:var(--surface-2)}
    Умумий ҳисобот орасида биринчи марта кирган одам ҳам адашмасдан
    танлай олиши учун йирик, рангли, ёрлиқли тугмалар. */
 .domain-grid{display:grid;grid-template-columns:1fr;gap:12px}
-@media (min-width:560px){.domain-grid{grid-template-columns:repeat(3,1fr)}}
+@media (min-width:560px){.domain-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}}
 .domain-card{display:flex;flex-direction:column;align-items:flex-start;gap:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-lg);padding:18px 16px;cursor:pointer;text-align:left;font-family:inherit;width:100%;-webkit-tap-highlight-color:transparent;transition:box-shadow .15s,border-color .15s,transform .1s}
 .domain-card:active{transform:scale(.98)}
 .domain-card:hover{box-shadow:var(--shadow-md)}
@@ -464,6 +473,92 @@ function applyBranchScope(){
     state.deliveries = state.raw.deliveries; state.benzinCompanySales = state.raw.benzinCompanySales;
   }
 }
+
+// ---- "Жой"лар: Мангит Метан / Йўлдош Ибрагим / Мега тармоқ (метан, бензин, пропан) ----
+function domainKey(station, branch){
+  if(station==='home' || station==='umumiy' || station===null || station===undefined) return station;
+  if(branchesOn() && (branch || curBranch())==='mega') return 'mega';
+  return station;
+}
+function placeName(station, branch){
+  branch = branch || curBranch();
+  if(station==='umumiy') return 'Умумий ҳолат';
+  if(branchesOn() && branch==='mega'){
+    return 'Мега тармоқ · ' + (station==='metan' ? 'Метан' : (station==='benzin' ? 'Бензин' : 'Пропан'));
+  }
+  return station==='benzin' ? 'Йўлдош Ибрагим' : 'Мангит Метан';
+}
+// Вақтинча бошқа филиал маълумоти билан ҳисоблаш (умумий йиғинди учун)
+function withBranch(id, fn){
+  const prev = state.branch;
+  state.branch = id; applyBranchScope();
+  try{ return fn(); } finally { state.branch = prev; applyBranchScope(); }
+}
+function sumObjs(list){
+  const out = Object.assign({}, list[0]);
+  Object.keys(out).forEach(k=>{ if(typeof out[k]==='number') out[k] = list.reduce((s,o)=>s+(Number(o[k])||0),0); });
+  return out;
+}
+// kind: 'm' метан, 'b' бензин — рухсат этилган ҳамма филиаллар бўйича йиғинди
+function plAll(kind, monthStr){
+  const calc = ()=> kind==='m' ? computeMonthlyPL(monthStr) : computeBenzinMonthlyPL(monthStr);
+  if(!branchesOn()) return calc();
+  return sumObjs(allowedBranches().map(b=> withBranch(b, calc)));
+}
+function monthlyRevenueRowsAll(station){
+  if(!branchesOn()) return monthlyRevenueRows(station);
+  const by = {};
+  allowedBranches().forEach(b=>{
+    withBranch(b, ()=> monthlyRevenueRows(station)).forEach(r=>{
+      const t = by[r.month] = by[r.month] || {month:r.month, revenue:0, netProfit:0};
+      t.revenue += Number(r.revenue)||0; t.netProfit += Number(r.netProfit)||0;
+    });
+  });
+  return Object.values(by).sort((a,b)=> a.month < b.month ? 1 : -1).slice(0,12);
+}
+function goToStationTab(station, tabId, branch){
+  if(branchesOn() && (station==='metan' || station==='benzin' || station==='propan')){
+    const want = branch || (station==='propan' ? 'mega' : 'mangit');
+    if(allowedBranches().includes(want) && state.branch!==want){
+      state.branch = want; try{ localStorage.setItem(BRANCH_KEY, want); }catch(e){}
+      applyBranchScope();
+    }
+  }
+  currentStation = station; activeTab = tabId; renderShell();
+}
+function megaSubnavHtml(){
+  if(!branchesOn() || curBranch()!=='mega' || (state.profile.station||'both')!=='both') return '';
+  if(!['metan','benzin','propan'].includes(currentStation)) return '';
+  const role = state.profile.role;
+  const defs = {metan:'overview', benzin:'bz_reports', propan:'pr_home'};
+  const names = {metan:'Метан', benzin:'Бензин', propan:'Пропан'};
+  const chips = ['metan','benzin','propan'].filter(st=>tabsForRole(role,st,'mega').length).map(st=>
+    `<button class="mega-chip${st===currentStation?' active':''}" onclick="goToStationTab('${st}','${defs[st]}','mega')">${names[st]}</button>`).join('');
+  return `<div class="mega-subnav"><span class="mega-subnav-title">Мега тармоқ:</span>${chips}</div>`;
+}
+function placeGroups(role){
+  const ico = p => stationIconSvg(p).replace('<svg ','<svg class="tab-icon" width="17" height="17" ');
+  const al = allowedBranches(), ak = domainKey(currentStation, curBranch());
+  const rows = (station, branch)=> tabsForRole(role, station, branch).map(([id,label])=>
+    `<button class="drawer-item${(ak===domainKey(station,branch) && currentStation===station && id===activeTab)?' active':''}" onclick="goToStationTab('${station}','${id}','${branch}');closeSideMenu()">${tabIconSvg(id)}<span>${esc(stripEmoji(label))}</span></button>`).join('');
+  const group = (key, title, icon, inner)=> !inner ? '' : `
+    <button type="button" class="drawer-domain-header ${key}" aria-expanded="${ak===key}" onclick="toggleDrawerGroup('${key}')">
+      <span class="drawer-domain-header-left">${icon}<span>${title}</span></span>
+      <svg class="drawer-chev${ak===key?' open':''}" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+    <div class="drawer-domain-items${ak===key?' open':''}" id="drawerItems_${key}">${inner}</div>`;
+  let out = '';
+  if(al.includes('mangit')){
+    out += group('metan', 'Мангит Метан', ico(STATION_ICON_FLAME), rows('metan','mangit'));
+    out += group('benzin', 'Йўлдош Ибрагим', ico(STATION_ICON_FUEL), rows('benzin','mangit'));
+  }
+  if(branchesOn() && al.includes('mega')){
+    const sub = (t, st)=>{ const r = rows(st,'mega'); return r ? `<div class="drawer-subhead">${t}</div>${r}` : ''; };
+    out += group('mega', 'Мега тармоқ', ico(STATION_ICON_FUEL), sub('Метан','metan') + sub('Бензин','benzin') + sub('Пропан','propan'));
+  }
+  return out;
+}
+
 function setBranch(id){
   if(!allowedBranches().includes(id)) return;
   state.branch = id;
@@ -547,7 +642,7 @@ function tplSideMenu(){
     <button class="drawer-close" onclick="closeSideMenu()" aria-label="Ёпиш">✕</button>
     <div class="drawer-avatar">${esc(userInitials(state.profile.full_name))}</div>
     <div class="drawer-name">${esc(state.profile.full_name)}</div>
-    <div class="drawer-role">${roleLabel(role)}${isMultiStation?'':' — '+(currentStation==='metan'?'Метан':(currentStation==='benzin'?'Бензин':(currentStation==='propan'?'Пропан':'Умумий ҳолат')))}</div>
+    <div class="drawer-role">${roleLabel(role)}${isMultiStation?'':' — '+placeName(currentStation)}</div>
   </div>`;
   if(isMultiStation){
     // Ҳар домен — рангли сарлавҳа (босилганда очилиб/йиғилиб турадиган
@@ -571,9 +666,7 @@ function tplSideMenu(){
     return `
     ${head}
     <button class="drawer-item${currentStation==='home'?' active':''}" onclick="goHome();closeSideMenu()">${tabIconSvg('overview')||`<svg class="tab-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>`}<span>Бош саҳифа</span></button>
-    ${domainGroup('metan','Метан', stationIconSvg(STATION_ICON_FLAME).replace('<svg ','<svg class="tab-icon" width="17" height="17" '))}
-    ${domainGroup('benzin','Бензин', stationIconSvg(STATION_ICON_FUEL).replace('<svg ','<svg class="tab-icon" width="17" height="17" '))}
-    ${domainGroup('propan','Пропан', stationIconSvg(STATION_ICON_FLAME).replace('<svg ','<svg class="tab-icon" width="17" height="17" '))}
+    ${placeGroups(role)}
     ${domainGroup('umumiy','Умумий ҳисобот', `<svg class="tab-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/></svg>`)}
     <div class="drawer-divider"></div>
     ${logoutBtn}`;
@@ -1687,7 +1780,8 @@ async function deactivateContact(companyId, contactId){
 // Ҳар бир станция (метан/бензин) ва "умумий ҳолат" учун алоҳида таб рўйхати —
 // улар бир-бирига умуман аралашмайди. Оператор фақат ўзига рухсат берилган
 // станциянинг табларини кўради (currentStation орқали ажратилади).
-function tabsForRole(role, station){
+function tabsForRole(role, station, branch){
+  branch = branch || curBranch();
   if(station === 'metan'){
     if(role === 'operator') return [['entry','📝 Кунлик ҳисобот'],['fills','⛽ Компанияга қуйиш'],['reports','📊 Ҳисоботлар'],['davlat','🏛 Давлат ҳисоботи'],['petty','🧾 Кунлик майда харажатлар']];
     if(role === 'direktor') return [['overview','🏠 Умумий'],['reports','📊 Ҳисоботлар'],['davlat','🏛 Давлат ҳисоботи'],['gap','💰 Фарқ фонди'],['companies','🏢 Компаниялар'],['expenses','💸 Харажатлар'],['salaries','👥 Ойликлар']];
@@ -1700,7 +1794,7 @@ function tabsForRole(role, station){
   }
   if(station === 'propan'){
     // Пропан — фақат Мега филиалида; ҳозирча бўш бўлим (функциялар кейин батафсил)
-    return (branchesOn() && curBranch()==='mega' && role!=='operator') ? [['pr_home','🔥 Пропан']] : [];
+    return (branchesOn() && branch==='mega' && role!=='operator') ? [['pr_home','🔥 Пропан']] : [];
   }
   if(station === 'umumiy'){
     if(role === 'ceo') return [['dashboard','📈 Умумий ҳолат'],['finance','🏦 Гурух молияси'],['projects','📁 Лойиҳалар']];
@@ -1828,21 +1922,21 @@ function renderShell(){
   if(!activeTab || (activeTab!=='home' && !tabs.find(t=>t[0]===activeTab))) activeTab = tabs.length ? tabs[0][0] : null;
   const isMultiStation = (state.profile.station || 'both') === 'both';
   const canSwitch = isMultiStation;
-  const stationLabel = (currentStation==='metan' ? 'Метан' : (currentStation==='benzin' ? 'Бензин' : (currentStation==='propan' ? 'Пропан' : 'Умумий ҳолат'))) + (branchesOn() && allowedBranches().length>1 ? ' · '+branchName(curBranch()) : '');
+  const stationLabel = placeName(currentStation);
   document.getElementById('app').innerHTML = `
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px">
         <button class="menu-btn" onclick="openSideMenu()" aria-label="Меню">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
         </button>
-        <div><h1 style="margin-bottom:0">Мангит Метан — ${stationLabel}</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
+        <div><h1 style="margin-bottom:0">${stationLabel}</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
-        ${branchSwitcherHtml()}
         <span id="connBadge">${connectivityBadgeHtml()}</span>
       </div>
     </div>
     <div id="offlineBanner"></div>
+    ${megaSubnavHtml()}
     <div class="tabs" id="tabsRow" style="${isMultiStation?'display:none':''}"></div>
     <div id="tabBody"></div>
     <button class="scroll-top-btn" id="scrollTopBtn" onclick="window.scrollTo({top:0,behavior:'smooth'})" aria-label="Тепага">
@@ -1885,16 +1979,20 @@ function domainNavButtonsHtml(activeDomain){
   const metanDef = 'overview';
   const benzinDef = 'bz_reports';
   const homeIcon = `<svg class="tab-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>`;
-  const items = [
-    { key:'home', grp:'overview', label:'Бош саҳифа', onclick:`goHome()`, icon:homeIcon },
-    { key:'metan', grp:'work', label:'Метан', onclick:`goToStationTab('metan','${metanDef}')`, icon: stationIconSvg(STATION_ICON_FLAME).replace('width="24" height="24"','class="tab-icon" width="22" height="22"') },
-    { key:'benzin', grp:'reports', label:'Бензин', onclick:`goToStationTab('benzin','${benzinDef}')`, icon: stationIconSvg(STATION_ICON_FUEL).replace('width="24" height="24"','class="tab-icon" width="22" height="22"') },
-    { key:'umumiy', grp:'manage', label:'Умумий ҳисобот', onclick:`goToStationTab('umumiy','dashboard')`, icon: tabIconSvg('dashboard') },
-  ];
-  if(tabsForRole(role,'propan').length){
-    items.splice(3, 0, { key:'propan', grp:'work', label:'Пропан', onclick:`goToStationTab('propan','pr_home')`, icon: stationIconSvg(STATION_ICON_FLAME).replace('width="24" height="24"','class="tab-icon" width="22" height="22"') });
+  const al = allowedBranches();
+  const mk = (st)=> st==='metan' ? stationIconSvg(STATION_ICON_FLAME) : stationIconSvg(STATION_ICON_FUEL);
+  const ic = (st)=> mk(st).replace('width="24" height="24"','class="tab-icon" width="22" height="22"');
+  const items = [{ key:'home', grp:'overview', label:'Бош саҳифа', onclick:`goHome()`, icon:homeIcon }];
+  if(al.includes('mangit')){
+    items.push({ key:'metan', grp:'work', label:'Мангит Метан', onclick:`goToStationTab('metan','${metanDef}','mangit')`, icon: ic('metan') });
+    items.push({ key:'benzin', grp:'reports', label:'Йўлдош Ибрагим', onclick:`goToStationTab('benzin','${benzinDef}','mangit')`, icon: ic('benzin') });
   }
-  return items.map(it=>`<button class="bottomnav-btn grp-${it.grp} ${it.key===activeDomain?'active':''}" onclick="${it.onclick}">${it.icon}<span>${esc(it.label)}</span></button>`).join('');
+  if(branchesOn() && al.includes('mega')){
+    items.push({ key:'mega', grp:'work', label:'Мега тармоқ', onclick:`goToStationTab('benzin','${benzinDef}','mega')`, icon: ic('benzin') });
+  }
+  items.push({ key:'umumiy', grp:'manage', label:'Умумий', onclick:`goToStationTab('umumiy','dashboard')`, icon: tabIconSvg('dashboard') });
+  const actKey = domainKey(activeDomain, curBranch());
+  return items.map(it=>`<button class="bottomnav-btn tight grp-${it.grp} ${it.key===actKey?'active':''}" onclick="${it.onclick}">${it.icon}<span>${esc(it.label)}</span></button>`).join('');
 }
 function goHome(){ currentStation='home'; activeTab=null; renderShell(); }
 // Енгил "Бош саҳифа" — currentStation==='home' бўлганда кўринади.
@@ -1909,10 +2007,9 @@ function renderHomeShell(){
         <button class="menu-btn" onclick="openSideMenu()" aria-label="Меню">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
         </button>
-        <div><h1 style="margin-bottom:0">Мангит Метан</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
+        <div><h1 style="margin-bottom:0">Бош саҳифа</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
-        ${branchSwitcherHtml()}
         <span id="connBadge">${connectivityBadgeHtml()}</span>
       </div>
     </div>
@@ -1932,40 +2029,55 @@ function renderHomeShell(){
 function tplHomeLight(){
   const role = state.profile.role;
   const monthStr = currentMonthKey();
-  const mPL = computeMonthlyPL(monthStr);
-  const bPL = computeBenzinMonthlyPL(monthStr);
   const gapBal = gapBalance();
-  // Метан учун доимо 'overview' (ойлик даромад/фойда ҳисоби бор), Бензин
-  // учун 'bz_reports' (ойлик ялпи фойда ҳисоби ва чартлар шу ерда) —
-  // 'bz_daily' (қабул қилиш — киритиш формаси) ЭМАС, акс ҳолда "Бензин"
-  // тугмаси даромадни кўрсатиш ўрнига киритиш экранини очиб қоларди.
+  const al = allowedBranches();
   const metanDef = 'overview';
   const benzinDef = 'bz_reports';
+  const money = (v, pos, neg)=> `${v<0?neg:pos}: ${fmt(v)} сўм`;
+  let cards = '';
+  if(al.includes('mangit')){
+    const mPL = withBranch('mangit', ()=>computeMonthlyPL(monthStr));
+    const bPL = withBranch('mangit', ()=>computeBenzinMonthlyPL(monthStr));
+    cards += `
+    <button class="domain-card metan" onclick="goToStationTab('metan','${metanDef}','mangit')">
+      <span class="domain-card-icon">${stationIconSvg(STATION_ICON_FLAME)}</span>
+      <span class="domain-card-name">Мангит Метан</span>
+      <span class="domain-card-sub">Шу ой — ${money(mPL.netProfit,'соф фойда','зарар')}</span>
+    </button>
+    <button class="domain-card benzin" onclick="goToStationTab('benzin','${benzinDef}','mangit')">
+      <span class="domain-card-icon">${stationIconSvg(STATION_ICON_FUEL)}</span>
+      <span class="domain-card-name">Йўлдош Ибрагим</span>
+      <span class="domain-card-sub">Шу ой — ${money(bPL.grossProfit,'ялпи фойда','зарар')}</span>
+    </button>`;
+  }
+  if(branchesOn() && al.includes('mega')){
+    const mm = withBranch('mega', ()=>computeMonthlyPL(monthStr));
+    const mb = withBranch('mega', ()=>computeBenzinMonthlyPL(monthStr));
+    cards += `
+    <button class="domain-card mega" onclick="goToStationTab('benzin','${benzinDef}','mega')">
+      <span class="domain-card-icon">${stationIconSvg(STATION_ICON_FUEL)}</span>
+      <span class="domain-card-name">Мега тармоқ</span>
+      <span class="domain-card-sub">Бензин: ${fmt(mb.grossProfit)} · Метан: ${fmt(mm.netProfit)} · Пропан: тез орада</span>
+    </button>`;
+  }
+  const quick = (al.includes('mangit') ? `
+      <button class="quick-action-btn" onclick="goToStationTab('metan','expenses','mangit')"><span class="quick-action-icon work">${tabIconSvg('expenses').replace('class="tab-icon"','')}</span><span>Мангит Метан харажат</span></button>
+      <button class="quick-action-btn" onclick="goToStationTab('benzin','bz_expenses','mangit')"><span class="quick-action-icon reports">${tabIconSvg('bz_expenses').replace('class="tab-icon"','')}</span><span>Йўлдош Ибрагим харажат</span></button>` : '')
+    + (branchesOn() && al.includes('mega') ? `
+      <button class="quick-action-btn" onclick="goToStationTab('benzin','bz_expenses','mega')"><span class="quick-action-icon reports">${tabIconSvg('bz_expenses').replace('class="tab-icon"','')}</span><span>Мега бензин харажат</span></button>` : '');
   return `
   <div class="domain-grid" style="margin-top:4px">
-    <button class="domain-card metan" onclick="goToStationTab('metan','${metanDef}')">
-      <span class="domain-card-icon">${stationIconSvg(STATION_ICON_FLAME)}</span>
-      <span class="domain-card-name">Метан</span>
-      <span class="domain-card-sub">Шу ой — ${mPL.netProfit<0?'зарар':'соф фойда'}: ${fmt(mPL.netProfit)} сўм</span>
-    </button>
-    <button class="domain-card benzin" onclick="goToStationTab('benzin','${benzinDef}')">
-      <span class="domain-card-icon">${stationIconSvg(STATION_ICON_FUEL)}</span>
-      <span class="domain-card-name">Бензин</span>
-      <span class="domain-card-sub">Шу ой — ${bPL.grossProfit<0?'зарар':'ялпи фойда'}: ${fmt(bPL.grossProfit)} сўм</span>
-    </button>
+    ${cards}
     <button class="domain-card umumiy" onclick="goToStationTab('umumiy','dashboard')">
       <span class="domain-card-icon">${tabIconSvg('dashboard').replace('class="tab-icon"','')}</span>
       <span class="domain-card-name">Умумий ҳисобот</span>
-      <span class="domain-card-sub">Тўлиқ молиявий кўриниш, Excel экспорт</span>
+      <span class="domain-card-sub">Ҳамма станцияларнинг йиғиндиси (метан, бензин, пропан), Excel</span>
     </button>
   </div>
   <div class="card" style="margin-top:14px">
     <div class="section-title"><h2>Харажат киритиш</h2></div>
-    <p class="hint">Қиймат эмас — тўғридан-тўғри киритиш учун тугма.</p>
-    <div class="quick-action-grid">
-      <button class="quick-action-btn" onclick="goToStationTab('metan','expenses')"><span class="quick-action-icon work">${tabIconSvg('expenses').replace('class="tab-icon"','')}</span><span>Метан харажат</span></button>
-      <button class="quick-action-btn" onclick="goToStationTab('benzin','bz_expenses')"><span class="quick-action-icon reports">${tabIconSvg('bz_expenses').replace('class="tab-icon"','')}</span><span>Бензин харажат</span></button>
-    </div>
+    <p class="hint">Қайси станция учун харажат киритмоқчисиз — шу тугмани босинг.</p>
+    <div class="quick-action-grid">${quick}</div>
   </div>
   <div class="card" style="margin-top:14px">
     <div class="section-title"><h2>Қолдиқлар</h2></div>
@@ -2009,7 +2121,7 @@ function renderStationPicker(){
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px">
         ${filopMarkSvg(34)}
-        <div><h1 style="margin-bottom:0">Мангит Метан</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
+        <div><h1 style="margin-bottom:0">Бош саҳифа</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
       </div>
       <button class="btn secondary small" onclick="doLogout()">Чиқиш</button>
     </div>
@@ -2017,9 +2129,9 @@ function renderStationPicker(){
       <h2 style="margin-top:0">Қайси станция?</h2>
       <p class="hint">Ишлайдиган бўлимни танланг.</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-        <button class="btn" onclick="chooseStation('metan')">🔥 Метан</button>
-        <button class="btn" onclick="chooseStation('benzin')">⛽ Бензин</button>
-        ${tabsForRole(role,'propan').length ? `<button class="btn" onclick="chooseStation('propan')">🔥 Пропан</button>` : ''}
+        <button class="btn" onclick="goToStationTab('metan',null,'mangit')">🔥 Мангит Метан</button>
+        <button class="btn" onclick="goToStationTab('benzin',null,'mangit')">⛽ Йўлдош Ибрагим</button>
+        ${branchesOn() && allowedBranches().includes('mega') ? `<button class="btn" onclick="goToStationTab('benzin',null,'mega')">⛽ Мега тармоқ</button>` : ''}
         ${showUmumiy ? `<button class="btn secondary" onclick="chooseStation('umumiy')">📊 Умумий ҳолат</button>` : ''}
       </div>
     </div>`;
@@ -5023,7 +5135,6 @@ function benzinMonthlySeries(){
 // ер солиғи — ҳали икки станцияга бўлинмаган) — шунинг учун булар
 // ҚЎШИЛМАЙДИ, алоҳида-алоҳида кўрсатилади.
 // ============================================================
-function goToStationTab(station, tabId){ currentStation = station; activeTab = tabId; renderShell(); }
 // Станция-иконкалар — Тезкор амаллар ва "Business Overview" карточкаларида
 // (линия-услуб, бошқа иконкалар билан бир хил чизиқ қалинлиги).
 const STATION_ICON_FLAME = '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>';
@@ -5031,8 +5142,8 @@ const STATION_ICON_FUEL = '<line x1="3" y1="22" x2="15" y2="22"/><line x1="4" y1
 function stationIconSvg(path){ return `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`; }
 function tplDashboard(){
   const monthStr = currentMonthKey();
-  const mPL = computeMonthlyPL(monthStr);
-  const bPL = computeBenzinMonthlyPL(monthStr);
+  const mPL = plAll('m', monthStr);
+  const bPL = plAll('b', monthStr);
   const gapBal = gapBalance();
   return `
   <div class="card">
@@ -5041,7 +5152,7 @@ function tplDashboard(){
       <div class="station-ov-card">
         <span class="station-ov-icon work">${stationIconSvg(STATION_ICON_FLAME)}</span>
         <div class="station-ov-body">
-          <div class="station-ov-name">Метан станцияси</div>
+          <div class="station-ov-name">Метан — жами</div>
           <div class="station-ov-label">Шу ой — соф фойда</div>
           <div class="station-ov-value ${mPL.netProfit<0?'bad':'good'}">${fmt(mPL.netProfit)} сўм</div>
         </div>
@@ -5049,13 +5160,19 @@ function tplDashboard(){
       <div class="station-ov-card">
         <span class="station-ov-icon reports">${stationIconSvg(STATION_ICON_FUEL)}</span>
         <div class="station-ov-body">
-          <div class="station-ov-name">Бензин станцияси</div>
+          <div class="station-ov-name">Бензин — жами</div>
           <div class="station-ov-label">Шу ой — соф фойда</div>
           <div class="station-ov-value ${bPL.netProfit<0?'bad':'good'}">${fmt(bPL.netProfit)} сўм</div>
         </div>
       </div>
     </div>
     <p class="hint" style="margin-top:10px">Иккала станция ҳам барча харажат ва солиқлардан кейинги СОФ фойдани кўрсатади (Бензин — Харажатлар бўлимидаги электр/ер-мулк, иш ҳақи ва бошқа харажатлар ҳисобга олинган ҳолда).</p>
+  </div>
+  <div class="card">
+    <div class="section-title"><h2>Станциялар кесимида — шу ой</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>Станция</th><th>Сотув суммаси</th><th>Соф фойда</th></tr></thead>
+      <tbody id="dashPlaces"></tbody></table></div>
+    <p class="hint" style="margin-top:8px">Мега тармоқнинг доимий харажатлари (ойлик, кредит, электр) ҳали киритилмаган — шунинг учун унинг фойдаси ҳозирча ҳақиқийдан юқорироқ кўринади. Пропан бўлими ишга тушгач шу ерда ҳам чиқади.</p>
   </div>
   <div class="card">
     <div class="section-title"><h2>Тезкор амаллар</h2></div>
@@ -5095,10 +5212,26 @@ function tplDashboard(){
 }
 function renderDashboardTiles(){
   const monthStr = document.getElementById('dash_month').value || currentMonthKey();
-  const mPL = computeMonthlyPL(monthStr);
-  const bPL = computeBenzinMonthlyPL(monthStr);
+  const mPL = plAll('m', monthStr);
+  const bPL = plAll('b', monthStr);
   const box = document.getElementById('dashTiles');
   if(!box) return;
+  const pbox = document.getElementById('dashPlaces');
+  if(pbox){
+    const al = allowedBranches(); const rowsHtml = [];
+    const line = (name, pl)=> `<tr><td>${name}</td><td>${fmt(pl.revenue)}</td><td class="${pl.netProfit<0?'bad-text':'good-text'}">${fmt(pl.netProfit)}</td></tr>`;
+    if(al.includes('mangit')){
+      rowsHtml.push(line('Мангит Метан', withBranch('mangit', ()=>computeMonthlyPL(monthStr))));
+      rowsHtml.push(line('Йўлдош Ибрагим', withBranch('mangit', ()=>computeBenzinMonthlyPL(monthStr))));
+    }
+    if(branchesOn() && al.includes('mega')){
+      rowsHtml.push(line('Мега · Метан', withBranch('mega', ()=>computeMonthlyPL(monthStr))));
+      rowsHtml.push(line('Мега · Бензин', withBranch('mega', ()=>computeBenzinMonthlyPL(monthStr))));
+      rowsHtml.push(`<tr><td>Мега · Пропан</td><td colspan="2" class="hint">тез орада</td></tr>`);
+    }
+    rowsHtml.push(`<tr style="font-weight:700"><td>ЖАМИ (метан + бензин)</td><td>${fmt(mPL.revenue + bPL.revenue)}</td><td class="${(mPL.netProfit+bPL.netProfit)<0?'bad-text':'good-text'}">${fmt(mPL.netProfit + bPL.netProfit)}</td></tr>`);
+    pbox.innerHTML = rowsHtml.join('');
+  }
   box.innerHTML = `
     <div class="tile"><div class="label">Метан — сотув суммаси</div><div class="value">${fmt(mPL.revenue)} сўм</div></div>
     <div class="tile"><div class="label">Метан — соф фойда</div><div class="value ${mPL.netProfit<0?'bad':'good'}">${fmt(mPL.netProfit)} сўм</div></div>
@@ -5109,9 +5242,9 @@ function afterRenderDashboard(){
   renderDashboardTiles();
   const dm = document.getElementById('dash_month');
   if(dm) dm.addEventListener('change', renderDashboardTiles);
-  const metanRows = monthlyRevenueRows('metan');
+  const metanRows = monthlyRevenueRowsAll('metan');
   const benzinByMonth = {};
-  monthlyRevenueRows('benzin').forEach(r=>{ benzinByMonth[r.month] = r; });
+  monthlyRevenueRowsAll('benzin').forEach(r=>{ benzinByMonth[r.month] = r; });
   const months = [...new Set([...metanRows.map(r=>r.month), ...Object.keys(benzinByMonth)])].sort().reverse().slice(0,12);
   const rowsBox = document.getElementById('dashCompareRows');
   const metanByMonth = {}; metanRows.forEach(r=>{ metanByMonth[r.month]=r; });
