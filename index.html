@@ -108,6 +108,8 @@ tbody tr:hover td{background:var(--surface-2)}
 .pill.orange{background:color-mix(in srgb, var(--orange) 16%, transparent);color:var(--orange)}
 .pill.warn{background:color-mix(in srgb, var(--warn) 16%, transparent);color:var(--warn)}
 .hint{font-size:.78rem;color:var(--muted);margin-top:2px}
+.branch-select{font:inherit;font-size:.85rem;font-weight:600;padding:6px 8px;border-radius:10px;border:1px solid var(--border);background:var(--card,#fff);color:var(--fg)}
+.branch-tag{font-size:.8rem;font-weight:600;padding:5px 9px;border-radius:10px;border:1px solid var(--border);color:var(--muted)}
 .pl-row{display:flex;justify-content:space-between;align-items:baseline;padding:8px 2px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums;font-size:.9rem}
 .pl-row.pl-indent{padding-left:14px;font-size:.83rem;color:var(--muted)}
 .pl-row.pl-bold{font-weight:700;font-size:1rem;border-bottom:2px solid var(--fg);margin-top:4px}
@@ -417,6 +419,67 @@ let activeTab = null;
 // бошқаларга логиндаёқ автоматик белгиланади.
 let currentStation = null;
 
+// ============================================================
+// ФИЛИАЛЛАР (Мангит / Мега) — битта тизим, филиал танлагич.
+// Ёзувларга branch устуни қўшилади (004_branches.sql). Эски ёзувлар
+// ўзи 'mangit'. Миграция қилинмаган бўлса (profiles.branch йўқ) —
+// филиаллар ўчиқ, илова аввалгидек ишлайди.
+// Масштаб: entries, benzin_entries, benzin_deliveries, other_expenses,
+// dispensers — филиалга боғлиқ. Компаниялар, тўловлар, нархлар, солиқ
+// ставкалари, ходимлар — УМУМИЙ (компания баланси иккала филиал бўйича).
+// ============================================================
+const BRANCHES = [{id:'mangit', name:'Мангит'}, {id:'mega', name:'Мега'}];
+const BRANCH_KEY = 'mm_branch';
+const BRANCH_SCOPED = ['entries','benzinEntries','benzinDeliveries','otherExpenses','dispensers'];
+function branchesOn(){ return !!(state.profile && Object.prototype.hasOwnProperty.call(state.profile,'branch')); }
+function branchName(id){ const b = BRANCHES.find(x=>x.id===id); return b ? b.name : id; }
+function allowedBranches(){
+  if(!branchesOn()) return ['mangit'];
+  const p = state.profile;
+  if(p.role==='operator') return [p.branch || 'mangit'];
+  if(p.branch) return [p.branch];
+  return BRANCHES.map(b=>b.id);
+}
+function initBranch(){
+  const allowed = allowedBranches(); let b = null;
+  try{ b = localStorage.getItem(BRANCH_KEY); }catch(e){}
+  state.branch = allowed.includes(b) ? b : allowed[0];
+}
+function curBranch(){ return branchesOn() ? (state.branch||'mangit') : 'mangit'; }
+function isMainBranch(){ return curBranch()==='mangit'; }
+// Янги ёзувга қўшиладиган филиал майдони (миграциясиз — бўш, хато бермайди)
+function branchField(){ return branchesOn() ? { branch: curBranch() } : {}; }
+function applyBranchScope(){
+  if(!state.raw){ state.raw = {}; BRANCH_SCOPED.concat(['deliveries','benzinCompanySales']).forEach(k=>{ state.raw[k] = state[k] || []; }); }
+  const on = branchesOn(), b = curBranch();
+  const inB = r => !on || (r.branch||'mangit')===b;
+  BRANCH_SCOPED.forEach(k=>{ state[k] = state.raw[k].filter(inB); });
+  if(on){
+    // Филиали номаълум (юкланмаган эски) ёзувлар 'mangit' деб ҳисобланади
+    const eBr = {}; state.raw.entries.forEach(e=>{ eBr[e.id] = e.branch||'mangit'; });
+    const bBr = {}; state.raw.benzinEntries.forEach(e=>{ bBr[e.id] = e.branch||'mangit'; });
+    state.deliveries = state.raw.deliveries.filter(d=> (eBr[d.entry_id]||'mangit')===b);
+    state.benzinCompanySales = state.raw.benzinCompanySales.filter(x=> (bBr[x.entry_id]||'mangit')===b);
+  } else {
+    state.deliveries = state.raw.deliveries; state.benzinCompanySales = state.raw.benzinCompanySales;
+  }
+}
+function setBranch(id){
+  if(!allowedBranches().includes(id)) return;
+  state.branch = id;
+  try{ localStorage.setItem(BRANCH_KEY, id); }catch(e){}
+  applyBranchScope();
+  if(currentStation==='propan' && id!=='mega') currentStation = 'home';
+  activeTab = null;
+  renderShell();
+}
+function branchSwitcherHtml(){
+  if(!branchesOn()) return '';
+  const al = allowedBranches();
+  if(al.length < 2) return `<span class="branch-tag">${esc(branchName(al[0]))}</span>`;
+  return `<select class="branch-select" onchange="setBranch(this.value)" aria-label="Филиал">${al.map(id=>`<option value="${id}" ${id===curBranch()?'selected':''}>${esc(branchName(id))}</option>`).join('')}</select>`;
+}
+
 const fmt = n => (n===null||n===undefined||isNaN(n)) ? '—' : Math.round(n).toLocaleString('en-US').replace(/,/g,' ');
 const pct = n => (n===null||n===undefined||isNaN(n)) ? '—' : (n*100).toFixed(1)+'%';
 const todayISO = () => new Date().toISOString().slice(0,10);
@@ -484,7 +547,7 @@ function tplSideMenu(){
     <button class="drawer-close" onclick="closeSideMenu()" aria-label="Ёпиш">✕</button>
     <div class="drawer-avatar">${esc(userInitials(state.profile.full_name))}</div>
     <div class="drawer-name">${esc(state.profile.full_name)}</div>
-    <div class="drawer-role">${roleLabel(role)}${isMultiStation?'':' — '+(currentStation==='metan'?'Метан':(currentStation==='benzin'?'Бензин':'Умумий ҳолат'))}</div>
+    <div class="drawer-role">${roleLabel(role)}${isMultiStation?'':' — '+(currentStation==='metan'?'Метан':(currentStation==='benzin'?'Бензин':(currentStation==='propan'?'Пропан':'Умумий ҳолат')))}</div>
   </div>`;
   if(isMultiStation){
     // Ҳар домен — рангли сарлавҳа (босилганда очилиб/йиғилиб турадиган
@@ -510,6 +573,7 @@ function tplSideMenu(){
     <button class="drawer-item${currentStation==='home'?' active':''}" onclick="goHome();closeSideMenu()">${tabIconSvg('overview')||`<svg class="tab-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>`}<span>Бош саҳифа</span></button>
     ${domainGroup('metan','Метан', stationIconSvg(STATION_ICON_FLAME).replace('<svg ','<svg class="tab-icon" width="17" height="17" '))}
     ${domainGroup('benzin','Бензин', stationIconSvg(STATION_ICON_FUEL).replace('<svg ','<svg class="tab-icon" width="17" height="17" '))}
+    ${domainGroup('propan','Пропан', stationIconSvg(STATION_ICON_FLAME).replace('<svg ','<svg class="tab-icon" width="17" height="17" '))}
     ${domainGroup('umumiy','Умумий ҳисобот', `<svg class="tab-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/></svg>`)}
     <div class="drawer-divider"></div>
     ${logoutBtn}`;
@@ -643,6 +707,7 @@ function renderOfflineBanner(){
 }
 async function submitMetanEntryPayload(f){
   const { data: entryRow, error } = await sb.from('entries').insert({
+    ...(f.branch ? {branch:f.branch} : {}),
     date: f.date, operator_id: f.operator_id, operator_name: f.operator,
     pump_end: f.pumpEnd, agres: f.agres,
     uzcard: f.calc.uzcard, humo: f.calc.humo, qr: f.calc.qr,
@@ -683,6 +748,7 @@ async function submitMetanEntryPayload(f){
 }
 async function submitBenzinEntryPayload(f){
   const { data: entryRow, error } = await sb.from('benzin_entries').insert({
+    ...(f.branch ? {branch:f.branch} : {}),
     date: f.date, operator_id: f.operator_id, operator_name: f.operator,
     readings: f.readings, naqd: f.naqd, uzkard: f.uzkard, xumo: f.xumo,
     kechagi_note: f.kechagiVal ? parseFloat(f.kechagiVal) : null,
@@ -708,6 +774,7 @@ async function submitBenzinEntryPayload(f){
     // (benzin_entries) аллақачон сақланган — шу ёзув муваффақиятсиз
     // бўлса, оператор буни кўрмай ўтиб кетмаслиги учун огоҳлантириш.
     const { error: e3 } = await sb.from('other_expenses').insert({
+      ...(f.branch ? {branch:f.branch} : {}),
       date: f.date, description: f.harajatIzoh || 'Оператор кунлик харажати',
       amount: f.harajat, station: 'benzin', business_category: null,
       created_by_name: f.operator
@@ -851,6 +918,7 @@ async function afterLogin(session){
       Object.assign(state, cached.state);
       state.profile = profile;
       state.session = session;
+      state.raw = null; if(!state.branch) initBranch(); applyBranchScope();
       toast("📡 Интернет йўқ — эски маълумотлар кўрсатилмоқда. Киритилган ҳисобот интернет қайтганда юборилади.");
     } else {
       // Ҳеч қандай захира йўқ — операторни/CEOни БЎШ экранда жим қолдирмаймиз,
@@ -904,13 +972,13 @@ async function loadAll(){
     sb.from('fixed_costs').select('*').order('effective_date'),
     sb.from('prepayments').select('*').order('month', {ascending:false}),
     sb.from('other_expenses').select('*').order('date', {ascending:false}),
-    sb.from('entries').select('*').order('date', {ascending:false}).limit(400),
+    sb.from('entries').select('*').order('date', {ascending:false}).limit(1000),
     fetchAllRows('deliveries', '*, entries(price,date)', 'id'),
     fetchAllRows('payments', '*, entries(date)', 'id'),
     sb.from('fuel_types').select('*').order('name'),
     sb.from('fuel_prices').select('*').order('effective_date'),
     sb.from('dispensers').select('*').order('sort_order'),
-    sb.from('benzin_entries').select('*').order('date', {ascending:false}).limit(400),
+    sb.from('benzin_entries').select('*').order('date', {ascending:false}).limit(1000),
     fetchAllRows('benzin_company_sales', '*', 'id'),
     sb.from('benzin_deliveries').select('*').order('date', {ascending:false}),
     sb.from('employees').select('*').order('full_name'),
@@ -943,6 +1011,9 @@ async function loadAll(){
   state.entryEditLog = entryEditLog.data || [];
   state.bankTx = bankTx.data || [];
   state.projectNotes = projectNotes.data || [];
+  state.raw = {}; BRANCH_SCOPED.concat(['deliveries','benzinCompanySales']).forEach(k=>{ state.raw[k] = state[k] || []; });
+  if(!state.branch) initBranch();
+  applyBranchScope();
   await loadFillsData();
   saveStateCache();
 }
@@ -952,7 +1023,7 @@ async function loadAll(){
 // киритиш ва навбатга қўйиш мумкин бўлиши учун.
 const STATE_CACHE_KEY = 'mm_state_cache_v1';
 function saveStateCache(){
-  try{ localStorage.setItem(STATE_CACHE_KEY, JSON.stringify({ state, profile: state.profile, currentStation, savedAt: Date.now() })); }catch(e){}
+  try{ localStorage.setItem(STATE_CACHE_KEY, JSON.stringify({ state: Object.assign({}, state, {raw:undefined}), profile: state.profile, currentStation, savedAt: Date.now() })); }catch(e){}
 }
 function loadStateCache(){
   try{ return JSON.parse(localStorage.getItem(STATE_CACHE_KEY)); }catch(e){ return null; }
@@ -970,6 +1041,8 @@ function taxFor(dateStr){
 }
 function fixedCostFor(dateStr, station){
   station = station || 'metan';
+  // Мега учун доимий харажат ва ойликлар ҳозирча киритилмаган (кейинги босқич) — 0
+  if(!isMainBranch()) return {salary:0, bank_loan_interest:0, land_property_tax:0, electricity_tariff:0};
   const rows = state.fixedCosts.filter(f=> (f.station||'metan')===station );
   let best = rows[0] || {salary:0, bank_loan_interest:0, land_property_tax:0, electricity_tariff:0};
   rows.forEach(f=>{ if(f.effective_date <= dateStr) best = f; });
@@ -980,6 +1053,9 @@ function pumpBaseline(){
     // entries loaded newest-first
     return state.entries[0].pump_end;
   }
+  // Янги филиал (Мега): аввалги кўрсаткич йўқ — биринчи кунда сотув 0 ҳисобланади
+  // (кўрсаткич ўзи бошланғич бўлиб қолади), шу сабабли null.
+  if(!isMainBranch()) return PUMP_NAMES.map(()=>null);
   return SEED_PUMP_START;
 }
 // Компания қайси станция(лар)га тегишли — метан ва бензин мижозлари
@@ -991,7 +1067,7 @@ function companyTotals(station){
   const totals = {};
   const list = station ? companiesForStation(station) : state.companies;
   list.forEach(c=> totals[c.id] = { id:c.id, name:c.name, station:c.station||'both', m3:c.seed_m3||0, sold:c.seed_sold||0, paid:c.seed_paid||0 });
-  state.deliveries.forEach(d=>{
+  (state.raw && state.raw.deliveries || state.deliveries).forEach(d=>{
     const t = totals[d.company_id]; if(!t) return;
     // Баъзи эски/қўшилган ёзувларда entries.price бўш чиқиши мумкин
     // (масалан, RLS ёки эски сатрларда устун тўлдирилмаган бўлса) —
@@ -1432,6 +1508,21 @@ function fillsAlertsHtml(role){
       <div class="table-wrap"><table><thead><tr><th>Сана</th><th>Компания</th><th>m3</th><th>Қуйиш</th></tr></thead>
       <tbody>${g.slice(0,15).map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(companyName(x.company_id))}</td><td>${fmtM3(x.m3)}</td><td>${x.n}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
+  const pend = (state.companyVehicles||[]).filter(v=>v.status==='pending');
+  if(pend.length){
+    html += `<div class="card"><div class="section-title"><h2>⏳ Тасдиқ кутаётган машиналар (${pend.length})</h2></div>
+      <p class="hint">Компания масъули Telegram орқали қўшган машиналар. Тасдиқлангунча уларга газ қуйиб бўлмайди.</p>
+      ${pend.map(v=>`<div class="list-card" style="cursor:default;flex-wrap:wrap">
+        <div class="list-card-main">
+          <div class="list-card-name">${esc(companyName(v.company_id))} — ${esc(plateDisplay(v.plate))}</div>
+          <div class="list-card-meta">${esc([v.model,v.color].filter(Boolean).join(', ')||'—')} · ${esc(String(v.created_at||'').slice(0,10))} · ${esc(v.added_by_name||'')}</div>
+        </div>
+        ${role==='ceo'?`<div class="list-card-side">
+          <button class="btn small" onclick="reviewVehicle('${v.id}',true)">Тасдиқлаш</button>
+          <button class="btn secondary small" onclick="reviewVehicle('${v.id}',false)">Рад этиш</button></div>`:''}
+      </div>`).join('')}
+    </div>`;
+  }
   const open = (state.companyDisputes||[]).filter(d=>d.status==='open');
   if(open.length){
     html += `<div class="card"><div class="section-title"><h2>❗ Компания эътирозлари (${open.length})</h2></div>
@@ -1497,10 +1588,10 @@ function openCompanyFleetSheet(companyId){
       <div class="field"><label>Телефон</label><input type="tel" id="cc_phone" placeholder="90 123 45 67 ёки +61 402 721 486"></div></div>
       <button class="btn" style="width:100%" onclick="addContact('${companyId}')">Қўшиш</button></div>`:''}
 
-    <h3 style="margin-top:18px">Рухсат этилган машиналар (${vehicles.length})</h3>
+    <h3 style="margin-top:18px">Рухсат этилган машиналар (${vehicles.filter(v=>v.status==='active').length})</h3>
     <div class="table-wrap"><table><thead><tr><th>Рақам</th><th>Русуми</th><th>Ранги</th>${canEdit?'<th></th>':''}</tr></thead>
-      <tbody>${vehicles.map(v=>`<tr><td style="font-family:var(--font-mono);white-space:nowrap">${esc(plateDisplay(v.plate))}</td><td>${esc(v.model||'')}</td><td>${esc(v.color||'')}</td>
-        ${canEdit?`<td><button class="del" title="Рўйхатдан олиш" onclick="removeVehicle('${companyId}','${v.id}')">✕</button></td>`:''}</tr>`).join('')
+      <tbody>${vehicles.map(v=>`<tr><td style="font-family:var(--font-mono);white-space:nowrap">${esc(plateDisplay(v.plate))}${v.status==='pending'?' <span class="hint" style="font-family:inherit">⏳ тасдиқ кутилмоқда</span>':''}</td><td>${esc(v.model||'')}</td><td>${esc(v.color||'')}</td>
+        ${canEdit?`<td style="white-space:nowrap">${v.status==='pending'?`<button class="btn small" onclick="reviewVehicle('${v.id}',true,'${companyId}')">Тасдиқлаш</button> `:''}<button class="del" title="${v.status==='pending'?'Рад этиш':'Рўйхатдан олиш'}" onclick="${v.status==='pending'?`reviewVehicle('${v.id}',false,'${companyId}')`:`removeVehicle('${companyId}','${v.id}')`}">✕</button></td>`:''}</tr>`).join('')
         || `<tr><td colspan="${canEdit?4:3}" class="empty">Ҳали машина қўшилмаган</td></tr>`}</tbody></table></div>
     ${canEdit?`
     <div class="action-box"><h3>+ Битта машина қўшиш</h3>
@@ -1562,6 +1653,17 @@ async function removeVehicle(companyId, vehicleId){
   toast("Рўйхатдан олинди ✓");
   await afterFleetChange(companyId);
 }
+async function reviewVehicle(vehicleId, approve, companyId){
+  const v = (state.companyVehicles||[]).find(x=>x.id===vehicleId); if(!v) return;
+  if(!approve && !confirm(`${plateDisplay(v.plate)} сўровини рад этасизми? Компанияга хабар юборилади.`)) return;
+  const { data, error } = await sb.rpc('review_vehicle', { p_vehicle: vehicleId, p_approve: approve });
+  if(error){ toast(friendlyFleetError(error)); return; }
+  if(data && data.ok === false){ toast("Бу сўров аллақачон кўриб чиқилган"); }
+  else toast(approve ? "Тасдиқланди ✓ (компанияга хабар кетади)" : "Рад этилди ✓");
+  await loadAll();
+  if(companyId) openCompanyFleetSheet(companyId);
+  renderTab();
+}
 async function addContact(companyId){
   const name = valOf('cc_name').trim(), phone = normPhone(valOf('cc_phone'));
   if(!name){ toast("Исмни ёзинг"); return; }
@@ -1596,6 +1698,10 @@ function tabsForRole(role, station){
     if(role === 'direktor') return [['bz_daily','📦 Қабул қилиш'],['bz_reports','📊 Ҳисоботлар'],['bz_expenses','💸 Харажатлар'],['bz_salaries','👥 Ойликлар']];
     return [['bz_daily','📝 Кунлик ишлар'],['bz_reports','📊 Ҳисоботлар'],['bz_expenses','💸 Харажатлар'],['bz_salaries','👥 Ойликлар'],['bz_settings','⚙️ Созламалар']];
   }
+  if(station === 'propan'){
+    // Пропан — фақат Мега филиалида; ҳозирча бўш бўлим (функциялар кейин батафсил)
+    return (branchesOn() && curBranch()==='mega' && role!=='operator') ? [['pr_home','🔥 Пропан']] : [];
+  }
   if(station === 'umumiy'){
     if(role === 'ceo') return [['dashboard','📈 Умумий ҳолат'],['finance','🏦 Гурух молияси'],['projects','📁 Лойиҳалар']];
     return [['dashboard','📈 Умумий ҳолат']];
@@ -1605,7 +1711,7 @@ function tabsForRole(role, station){
 // Табларни мантиқий гуруҳларга ажратиш — навигацияда гуруҳлар орасига
 // нозик ажратувчи чизиқ қўйилади (оддий бир қатор рўйхат эмас).
 function tabGroup(id){
-  if(id==='entry' || id==='fills' || id==='bz_daily' || id==='petty') return 'work';
+  if(id==='entry' || id==='fills' || id==='bz_daily' || id==='petty' || id==='pr_home') return 'work';
   if(id==='overview' || id==='dashboard' || id==='finance' || id==='projects') return 'overview';
   if(id==='reports' || id==='davlat' || id==='gap' || id==='bz_reports') return 'reports';
   if(id==='companies' || id==='expenses' || id==='salaries' || id==='bz_expenses' || id==='bz_salaries') return 'manage';
@@ -1616,6 +1722,7 @@ function tabGroup(id){
 // шунинг учун жиддий/корпоратив кўринади. currentColor орқали фаол/
 // нофаол ҳолатга қараб ранги ўзи ўзгаради.
 const TAB_ICONS = {
+  pr_home: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
   fills: '<path d="M3 22V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M3 22h12"/><path d="M7 9h4"/><path d="M15 12h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
   entry: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   bz_daily: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
@@ -1721,7 +1828,7 @@ function renderShell(){
   if(!activeTab || (activeTab!=='home' && !tabs.find(t=>t[0]===activeTab))) activeTab = tabs.length ? tabs[0][0] : null;
   const isMultiStation = (state.profile.station || 'both') === 'both';
   const canSwitch = isMultiStation;
-  const stationLabel = currentStation==='metan' ? 'Метан' : (currentStation==='benzin' ? 'Бензин' : 'Умумий ҳолат');
+  const stationLabel = (currentStation==='metan' ? 'Метан' : (currentStation==='benzin' ? 'Бензин' : (currentStation==='propan' ? 'Пропан' : 'Умумий ҳолат'))) + (branchesOn() && allowedBranches().length>1 ? ' · '+branchName(curBranch()) : '');
   document.getElementById('app').innerHTML = `
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px">
@@ -1731,6 +1838,7 @@ function renderShell(){
         <div><h1 style="margin-bottom:0">Мангит Метан — ${stationLabel}</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
+        ${branchSwitcherHtml()}
         <span id="connBadge">${connectivityBadgeHtml()}</span>
       </div>
     </div>
@@ -1783,6 +1891,9 @@ function domainNavButtonsHtml(activeDomain){
     { key:'benzin', grp:'reports', label:'Бензин', onclick:`goToStationTab('benzin','${benzinDef}')`, icon: stationIconSvg(STATION_ICON_FUEL).replace('width="24" height="24"','class="tab-icon" width="22" height="22"') },
     { key:'umumiy', grp:'manage', label:'Умумий ҳисобот', onclick:`goToStationTab('umumiy','dashboard')`, icon: tabIconSvg('dashboard') },
   ];
+  if(tabsForRole(role,'propan').length){
+    items.splice(3, 0, { key:'propan', grp:'work', label:'Пропан', onclick:`goToStationTab('propan','pr_home')`, icon: stationIconSvg(STATION_ICON_FLAME).replace('width="24" height="24"','class="tab-icon" width="22" height="22"') });
+  }
   return items.map(it=>`<button class="bottomnav-btn grp-${it.grp} ${it.key===activeDomain?'active':''}" onclick="${it.onclick}">${it.icon}<span>${esc(it.label)}</span></button>`).join('');
 }
 function goHome(){ currentStation='home'; activeTab=null; renderShell(); }
@@ -1801,6 +1912,7 @@ function renderHomeShell(){
         <div><h1 style="margin-bottom:0">Мангит Метан</h1><p class="who">${esc(state.profile.full_name)} — ${roleLabel(role)}</p></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
+        ${branchSwitcherHtml()}
         <span id="connBadge">${connectivityBadgeHtml()}</span>
       </div>
     </div>
@@ -1907,6 +2019,7 @@ function renderStationPicker(){
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
         <button class="btn" onclick="chooseStation('metan')">🔥 Метан</button>
         <button class="btn" onclick="chooseStation('benzin')">⛽ Бензин</button>
+        ${tabsForRole(role,'propan').length ? `<button class="btn" onclick="chooseStation('propan')">🔥 Пропан</button>` : ''}
         ${showUmumiy ? `<button class="btn secondary" onclick="chooseStation('umumiy')">📊 Умумий ҳолат</button>` : ''}
       </div>
     </div>`;
@@ -1937,6 +2050,7 @@ function renderTab(){
   else if(activeTab==='bz_expenses') body.innerHTML = tplBenzinExpenses(role);
   else if(activeTab==='bz_salaries') body.innerHTML = tplSalaries(role, 'benzin');
   else if(activeTab==='bz_settings') body.innerHTML = tplBenzinSettings();
+  else if(activeTab==='pr_home') body.innerHTML = tplPropan();
   else if(activeTab==='dashboard') body.innerHTML = tplDashboard();
   else if(activeTab==='finance') body.innerHTML = tplFinance();
   else if(activeTab==='projects') body.innerHTML = tplProjects();
@@ -2363,7 +2477,7 @@ function recalcPreview(){
     return el ? parseFloat(el.value) : NaN;
   });
   let soldM3 = 0, ok = true;
-  pumps.forEach((v,i)=>{ if(isNaN(v)){ ok=false; return; } soldM3 += (v - baseline[i]); });
+  pumps.forEach((v,i)=>{ if(isNaN(v)){ ok=false; return; } soldM3 += (v - (baseline[i]==null ? v : baseline[i])); });
   const date = document.getElementById('f_date').value || todayISO();
   const price = priceFor(date);
   const salesValue = ok ? soldM3 * price.sale_price : NaN;
@@ -2575,7 +2689,7 @@ async function doSubmitEntry(){
     return;
   }
 
-  const payload = { ...f, operator_id: state.profile.id, deliveries: pending.deliveries.slice() };
+  const payload = { ...f, ...branchField(), operator_id: state.profile.id, deliveries: pending.deliveries.slice() };
 
   if(!isOnline()){
     queueOfflineSubmission('metan_entry', payload);
@@ -3814,6 +3928,7 @@ async function addOtherExpense(station){
   station = station || 'metan';
   const catEl = document.getElementById('oe_cat_'+station);
   const { error } = await sb.from('other_expenses').insert({
+    ...branchField(),
     date: document.getElementById('oe_date_'+station).value,
     description: document.getElementById('oe_desc_'+station).value.trim(),
     amount: parseFloat(document.getElementById('oe_amount_'+station).value)||0,
@@ -4452,16 +4567,27 @@ function tplBenzinDaily(role){
     <div class="section-title"><h2>Бензин қабул қилиш (ТТН)</h2></div>
     <p class="hint">Ёқилғи келган ҳар сафар шу ерга киритинг — накладнойнинг расмини ҳам юкланг.</p>
     <div class="row">
-      <div class="field"><label>Сана</label><input type="date" id="bd_date" value="${todayISO()}"></div>
+      <div class="field"><label>Сана</label><input type="date" id="bd_date" value="${todayISO()}" oninput="benzinRecoUpdate()"></div>
       <div class="field"><label>Ёқилғи тури</label><select id="bd_fuel" onchange="benzinTonsToLiters()">${state.fuelTypes.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>
       <div class="field"><label>ТТН рақами</label><input type="text" id="bd_ttn" placeholder="масалан 0001234"></div>
     </div>
     <div class="row">
       <div class="field"><label>Тонна (ТТН'даги, кг/т)</label><input type="number" step="0.001" id="bd_tons" placeholder="ТТН'да кўрсатилган тонна" oninput="benzinTonsToLiters()"></div>
-      <div class="field"><label>Литр (пумпага қуйилган)</label><input type="number" id="bd_liters" step="0.01"></div>
-      <div class="field"><label>Жами сумма (сўм)</label><input type="number" id="bd_sum" step="1"></div>
+      <div class="field"><label>Литр (пумпага қуйилган)</label><input type="number" id="bd_liters" step="0.01" oninput="benzinRecoUpdate()"></div>
+      <div class="field"><label>Жами сумма (сўм)</label><input type="number" id="bd_sum" step="1" oninput="benzinRecoUpdate()"></div>
     </div>
     <p class="hint">Тонна ва литр — ИККИ ХИЛ ўлчам, алоҳида-алоҳида сақланади (бир-бири билан аралашмайди). Тонна фақат ТТН'даги оғирликни ёзиб қўйиш ва зичлик орқали литрни тахминий ҳисоблаш учун — асосий ҳисоб литрда юритилади.</p>
+    <div id="bd_reco" class="action-box" style="display:none;margin-top:10px">
+      <h3>💡 Тавсия этилган сотув нархи</h3>
+      <div id="bd_reco_main"></div>
+      <div class="row" style="margin-top:8px">
+        <div class="field"><label>Мақсад: соф фойда (сўм/л)</label><input type="number" id="bd_reco_net" oninput="benzinRecoEdit()"></div>
+        <div class="field"><label>Доимий харажат улуши (сўм/л)</label><input type="number" id="bd_reco_fix" oninput="benzinRecoEdit()"></div>
+        <div class="field"><label>Қўшимча харажат: етказиш ва ҳ.к. (сўм/л)</label><input type="number" id="bd_reco_extra" oninput="benzinRecoEdit()"></div>
+      </div>
+      <p class="hint" id="bd_reco_note" style="margin-top:6px"></p>
+      ${role==='ceo' ? '<button class="btn small" type="button" onclick="benzinRecoApply()">Шу нархни қўйиш (шу саналан)</button>' : ''}
+    </div>
     <div class="row">
       <div class="field" style="flex:2"><label>Етказиб берувчи</label><input type="text" id="bd_supplier" placeholder="Тахиаташ нефтебазаси"></div>
       <div class="field" style="flex:2"><label>Шартнома/Биржа рақами</label><input type="text" id="bd_contract" placeholder="Биржа Т 8766613 от 18.09.2026"></div>
@@ -5195,7 +5321,7 @@ async function doSubmitBenzinEntry(){
     return;
   }
 
-  const payload = { ...f, operator_id: state.profile.id, operator: state.profile.full_name, sales: benzinPending.sales.slice() };
+  const payload = { ...f, ...branchField(), operator_id: state.profile.id, operator: state.profile.full_name, sales: benzinPending.sales.slice() };
 
   if(!isOnline()){
     queueOfflineSubmission('benzin_entry', payload);
@@ -5255,12 +5381,133 @@ function benzinTonsToLiters(){
   if(!isNaN(tons) && ft && ft.density_kg_per_liter){
     document.getElementById('bd_liters').value = (tons*1000/ft.density_kg_per_liter).toFixed(1);
   }
+  benzinRecoUpdate();
 }
 async function setFuelDensity(fuelId, val){
   const density = parseFloat(val)||null;
   const { error } = await sb.from('fuel_types').update({ density_kg_per_liter: density }).eq('id', fuelId);
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Сақланди ✓"); await loadAll(); renderTab();
+}
+
+
+
+// ============================================================
+// ПРОПАН (Мега филиали) — ҳозирча бўш бўлим. Функциялар кейин
+// батафсил ишлаб чиқилади (қабул қилиш/цистерна, сотув, қолдиқ,
+// ҳисобот, харажатлар). Шу ердаги рўйхат — режа, ишлаб турган
+// нарса ЭМАС.
+// ============================================================
+function tplPropan(){
+  return `
+  <div class="card">
+    <div class="section-title"><h2>🔥 Пропан — ${esc(branchName(curBranch()))}</h2></div>
+    <p class="hint">Бу бўлим очилди, лекин ҳозирча ҳеч нарса ёзилмайди. Функциялар кейинги босқичда батафсил ишлаб чиқилади.</p>
+    <div class="action-box">
+      <h3>Режалаштирилган бўлимлар</h3>
+      <ul style="margin:8px 0 0 18px;line-height:1.7">
+        <li>Пропан қабул қилиш (цистерна, тонна ва литр, таннарх)</li>
+        <li>Кунлик сотув ва қолдиқ (резервуар ўлчови)</li>
+        <li>Компанияларга сотув (умумий компания баланси)</li>
+        <li>Ойлик ҳисобот: сотув, таннарх, акциз, солиқлар, соф фойда</li>
+        <li>Харажатлар ва ойликлар</li>
+      </ul>
+    </div>
+  </div>`;
+}
+
+// ============================================================
+// ТАВСИЯ ЭТИЛГАН СОТУВ НАРХИ — бензин қабул қилинганда
+// Янги партиянинг таннархи (ТТН суммаси ÷ литр) асосида, ҳамма харажат ва
+// солиқлардан кейин "одатий" соф фойдани берадиган сотув нархини ҳисоблайди.
+// Формулалар ойлик ҳисоботдаги (computeBenzinMonthlyPL) билан бир хил:
+//   ялпи фойда/л = (нарх − таннарх) × (1 − НДС/(1+НДС)) − акциз − қўшимча харажат
+//   соф фойда/л  = (ялпи − доимий харажат/л) × (1 − фойда солиғи)
+// "Одатий" соф фойда = охирги 3 та тўлиқ ойдаги (соф фойда ÷ сотилган литр),
+// қўлда ўзгартириш мумкин (шу браузерда сақланади).
+// ============================================================
+const BZ_RECO_KEY = 'bz_reco_cfg_v1';
+function bzRecoCfg(){ try{ return JSON.parse(localStorage.getItem(BZ_RECO_KEY)||'{}')||{}; }catch(e){ return {}; } }
+function bzRecoSaveCfg(c){ try{ localStorage.setItem(BZ_RECO_KEY, JSON.stringify(c)); }catch(e){} }
+function bzRecoBaseline(){
+  const cur = currentMonthKey();
+  const months = [...new Set(state.benzinEntries.map(e=>(e.date||'').slice(0,7)).filter(m=>m && m<cur))].sort().slice(-3);
+  let L=0, net=0, fixed=0; const used=[];
+  months.forEach(m=>{
+    const pl = computeBenzinMonthlyPL(m);
+    const liters = pl.byFuelRows.reduce((s,r)=>s+r.liters,0);
+    if(!(liters>0) || pl.count<15) return;
+    L += liters; net += pl.netProfit;
+    fixed += pl.electricity + pl.salary + pl.otherExp + pl.land + pl.socialAmount;
+    used.push(m);
+  });
+  if(!L) return null;
+  return { netPerL: net/L, fixedPerL: fixed/L, months: used };
+}
+function bzRecoCalc(p){
+  const k = p.nds/(1+p.nds);
+  const needPre = p.netTarget/(1-p.profitRate);
+  return p.cost + (needPre + p.fixed + p.excise + p.extra)/(1-k);
+}
+function bzNetPerLAt(price, p){
+  const k = p.nds/(1+p.nds);
+  const pre = (price - p.cost)*(1-k) - p.excise - p.extra - p.fixed;
+  return pre - Math.max(pre,0)*p.profitRate;
+}
+function benzinRecoEdit(){
+  const g = id => parseFloat(document.getElementById(id).value);
+  const c = {};
+  if(!isNaN(g('bd_reco_net'))) c.net = g('bd_reco_net');
+  if(!isNaN(g('bd_reco_fix'))) c.fix = g('bd_reco_fix');
+  if(!isNaN(g('bd_reco_extra'))) c.extra = g('bd_reco_extra');
+  bzRecoSaveCfg(c);
+  benzinRecoUpdate();
+}
+function benzinRecoUpdate(){
+  const box = document.getElementById('bd_reco'); if(!box) return;
+  const liters = parseFloat(document.getElementById('bd_liters').value);
+  const sum = parseFloat(document.getElementById('bd_sum').value);
+  if(!(liters>0) || !(sum>0)){ box.style.display='none'; window._bzReco=null; return; }
+  box.style.display='';
+  const date = document.getElementById('bd_date').value || todayISO();
+  const ftId = document.getElementById('bd_fuel').value;
+  const base = bzRecoBaseline(); const cfg = bzRecoCfg();
+  const nEl=document.getElementById('bd_reco_net'), fEl=document.getElementById('bd_reco_fix'), xEl=document.getElementById('bd_reco_extra');
+  if(nEl.value==='') nEl.value = Math.round(cfg.net!=null ? cfg.net : (base ? base.netPerL : 0));
+  if(fEl.value==='') fEl.value = Math.round(cfg.fix!=null ? cfg.fix : (base ? base.fixedPerL : 0));
+  if(xEl.value==='') xEl.value = Math.round(cfg.extra!=null ? cfg.extra : 0);
+  const row = fuelPriceRowFor(ftId, date), tax = taxFor(date);
+  const p = { cost: sum/liters, excise: Number(row.excise)||0, extra: parseFloat(xEl.value)||0, fixed: parseFloat(fEl.value)||0,
+              netTarget: parseFloat(nEl.value)||0, nds: Number(tax.nds_rate)||0, profitRate: Number(tax.profit_tax_rate)||0 };
+  const price = Math.ceil(bzRecoCalc(p)/100)*100;
+  const cur = Number(row.sale_price)||0;
+  const curNet = bzNetPerLAt(cur, p);
+  const diff = price - cur;
+  const ok = curNet >= p.netTarget - 1;
+  window._bzReco = { price, ftId, date, excise: p.excise };
+  document.getElementById('bd_reco_main').innerHTML = `
+    <div class="pl-row"><span>Янги партия таннархи</span><span>${fmt(p.cost)} сўм/л</span></div>
+    <div class="pl-row"><span>Акциз</span><span>${fmt(p.excise)} сўм/л</span></div>
+    <div class="pl-row pl-bold"><span>Тавсия этилган сотув нархи</span><span style="font-size:1.15em">${fmt(price)} сўм/л</span></div>
+    <div class="pl-row"><span>Ҳозирги нарх (${esc(date)} ҳолатига)</span><span>${fmt(cur)} сўм/л</span></div>
+    <div class="pl-row"><span>Ҳозирги нарх билан соф фойда</span><span class="${ok?'good-text':'bad-text'}">${fmt(curNet)} сўм/л <span class="hint">(мақсад ${fmt(p.netTarget)})</span></span></div>
+    <div class="pl-row pl-bold"><span>${diff>0 ? '⚠ Нархни ошириш керак' : 'Нарх етарли'}</span><span class="${diff>0?'bad-text':''}">${diff>0 ? '+'+fmt(diff)+' сўм/л' : '—'}</span></div>`;
+  document.getElementById('bd_reco_note').innerHTML = (base
+    ? `«Одатий» соф фойда ва доимий харажат — охирги ${base.months.length} та тўлиқ ой (${base.months.join(', ')}) ўртачаси. `
+    : `⚠ Одатий фойдани ҳисоблаш учун тўлиқ ой маълумоти йўқ — мақсадни қўлда киритинг. `)
+    + `Сумма НДС билан деб олинади (ойлик ҳисоботдагидек). Нарх фақат ШУ партия таннархига ҳисобланган: эскироқ арзон қолдиқ тугамагунча ФИФО бўйича ўртача фойда бироз юқори чиқади. Етказиб бериш (тонна учун харажат) таннархга кирмаган бўлса, "Қўшимча харажат"га киритинг.`;
+}
+async function benzinRecoApply(){
+  const r = window._bzReco;
+  if(!r){ toast("Аввал литр ва суммани киритинг"); return; }
+  if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
+  if(!confirm(`${fuelTypeName(r.ftId)} учун сотув нархи ${fmt(r.price)} сўм/л қилиб, ${r.date} санасидан бошлаб қўйилсинми?`)) return;
+  const { error } = await sb.from('fuel_prices').upsert({
+    fuel_type_id: r.ftId, effective_date: r.date, sale_price: r.price, cost_price: 0, excise: r.excise,
+    created_by_name: state.profile.full_name
+  }, {onConflict:'fuel_type_id,effective_date'});
+  if(error){ toast("Хатолик: "+error.message); return; }
+  toast("Нарх қўйилди ✓ (калонкада ҳам ўзгартиришни унутманг)"); await loadAll(); renderTab();
 }
 
 async function addBenzinDelivery(){
@@ -5293,6 +5540,7 @@ async function addBenzinDelivery(){
       else photoPath = path;
     }
     const { error } = await sb.from('benzin_deliveries').insert({
+      ...branchField(),
       date, fuel_type_id: fuelId, liters, tons, total_sum: totalSum,
       ttn_number: document.getElementById('bd_ttn').value.trim() || null,
       supplier_name: document.getElementById('bd_supplier').value.trim() || null,
@@ -5301,7 +5549,8 @@ async function addBenzinDelivery(){
       received_by_name: state.profile.full_name
     });
     if(error){ toast("Хатолик: "+error.message); return; }
-    toast("Қабул қилинди ✓");
+    const _reco = window._bzReco;
+    toast("Қабул қилинди ✓" + (_reco ? " Тавсия этилган нарх: "+fmt(_reco.price)+" сўм/л" : ""));
     await loadAll(); renderTab();
   } finally {
     btn.disabled = false; btn.textContent = 'Қабул қилиш';
@@ -5362,7 +5611,7 @@ async function addDispenser(){
   if(!name){ toast("Калонка номини киритинг"); return; }
   const maxSort = state.dispensers.reduce((m,d)=>Math.max(m, Number(d.sort_order)||0), 0);
   const { data: newDisp, error } = await sb.from('dispensers').insert({
-    name, fuel_type_id: fuelId, active: true, sort_order: maxSort+1
+    ...branchField(), name, fuel_type_id: fuelId, active: true, sort_order: maxSort+1
   }).select().single();
   if(error){ toast("Хатолик: "+error.message); return; }
 
@@ -5380,6 +5629,7 @@ async function addDispenser(){
       if(e2){ toast("Калонка қўшилди, лекин бошланғич кўрсаткични ёзишда хатолик: "+e2.message); await loadAll(); renderTab(); return; }
     } else {
       const { error: e2 } = await sb.from('benzin_entries').insert({
+        ...branchField(),
         date: yesterday, operator_name: state.profile.full_name,
         readings: { [newDisp.id]: seed }, naqd: 0, uzkard: 0, xumo: 0,
         izoh: 'Калонка бошланғич кўрсаткичи (тизимга қўшилган кундан олдинги кун)'
@@ -5399,6 +5649,7 @@ function employeesForStation(station){
 }
 function totalSalaryFor(monthStr, station){
   station = station || 'metan';
+  if(!isMainBranch()) return 0;
   const list = employeesForStation(station);
   if(!list.length) return 0;
   const asOf = monthStr+'-28';
