@@ -2489,6 +2489,10 @@ async function importBankTxFile(){
         created_by_name: state.profile.full_name
       };
     }).filter(r=> r.tx_date && /^\d{4}-\d{2}-\d{2}$/.test(r.tx_date) && !isNaN(r.amount) && r.amount !== 0);
+    if(parsed.length){
+      const tin = parsed.filter(r=>r.amount>0).reduce((x,r)=>x+r.amount,0), tout = parsed.filter(r=>r.amount<0).reduce((x,r)=>x+r.amount,0);
+      if(!askConfirm('Банк ҳаракатларини юклаш', [['Қатор', parsed.length+' та'], ['Кирим', fmt(tin)+' сўм'], ['Чиқим', fmt(-tout)+' сўм']])){ statusEl.textContent = 'Бекор қилинди'; return; }
+    }
     if(!parsed.length){ statusEl.textContent = 'Тўғри сатрлар топилмади. Файлдаги устунлар: '+headers.join(', '); return; }
     const { error } = await sb.from('bank_tx').insert(parsed);
     if(error){ statusEl.textContent = 'Хатолик: '+error.message; return; }
@@ -2503,6 +2507,7 @@ async function importBankTxFile(){
 async function addBankTxManual(){
   const amount = parseFloat(document.getElementById('bt_amount').value);
   if(isNaN(amount) || !document.getElementById('bt_date').value){ toast('Сана ва суммани киритинг'); return; }
+  if(!askConfirm('Банк ҳаракати', [['Сана', document.getElementById('bt_date').value], ['Сумма', fmt(amount)+' сўм'], ['Контрагент', document.getElementById('bt_counterparty').value.trim()]])) return;
   const { error } = await sb.from('bank_tx').insert({
     tx_date: document.getElementById('bt_date').value,
     amount,
@@ -3464,6 +3469,7 @@ function startEditEntry(id){
 async function saveEntryEdit(id){
   const e = state.entries.find(x=>x.id===id);
   if(!e) return;
+  if(!confirm(`${e.date} ҳисоботидаги ўзгаришлар сақлансинми?\n(Ўзгариш тарихига ёзилади)`)) return;
   const updates = {};
   const logRows = [];
   const compName = cid => (state.companies.find(c=>c.id===cid)||{}).name || '—';
@@ -3683,6 +3689,7 @@ async function addGapWithdrawal(source){
   const amount = parseFloat(document.getElementById('gl_amount').value);
   const note = document.getElementById('gl_note').value.trim() || null;
   if(!date || !amount){ toast("Сана ва суммани киритинг"); return; }
+  if(!askConfirm('Фарқ фондидан чиқим', [['Сана', date], ['Сумма', fmt(amount)+' сўм'], ['Изоҳ', note]])) return;
   const { error } = await sb.from('gap_ledger').insert({
     date, amount, source, note, created_by_name: state.profile.full_name
   });
@@ -3727,6 +3734,7 @@ async function addPettyExpense(){
   const amount = parseFloat(document.getElementById('pe_amount').value);
   const note = document.getElementById('pe_note').value.trim() || null;
   if(!date || !amount){ toast("Сана ва суммани киритинг"); return; }
+  if(!askConfirm('Кичик харажат', [['Сана', date], ['Сумма', fmt(amount)+' сўм'], ['Изоҳ', note]])) return;
   const { error } = await sb.from('gap_ledger').insert({
     date, amount, source: 'operator_expense', note, created_by_name: state.profile.full_name
   });
@@ -3885,6 +3893,8 @@ async function addCompanyPaymentFor(companyId){
   const amount = parseFloat(document.getElementById('cpd_amount').value);
   const date = document.getElementById('cpd_date').value || todayISO();
   if(!amount){ toast("Суммани киритинг"); return; }
+  { const cn = (state.companies.find(c=>c.id===companyId)||{}).name;
+    if(!askConfirm('Компания тўлови', [['Компания', cn], ['Сана', date], ['Сумма', fmt(amount)+' сўм']])) return; }
   const { error } = await sb.from('payments').insert({
     company_id: companyId, amount, date,
     note: document.getElementById('cpd_note').value.trim() || null,
@@ -4099,12 +4109,24 @@ function openOtherExpenseDetail(id){
     ${canDelete?`<button class="btn danger small" style="width:100%;margin-top:18px" onclick="deleteOtherExpense('${id}')">Ўчириш</button>`:''}
   `);
 }
+// Қўлда ёзиладиган ҳар қандай сумма (харажат, prepayment, тўлов, ойлик, нарх, кирим) —
+// сақлашдан олдин НИМА ва ҚАНЧА ёзилаётганини кўрсатиб, тасдиқ сўрайди.
+function askConfirm(title, rows, warn){
+  const body = rows.filter(r=>r && r[1]!==undefined && r[1]!==null && r[1]!=='').map(([k,v])=>`${k}: ${v}`).join('\n');
+  return confirm(`${title}\n\n${body}${warn?'\n\n⚠ '+warn:''}\n\nСақлансинми?`);
+}
+function ppKindLabel(k){ return k==='gaz' ? 'Газ' : (k==='tok' ? 'Электр' : k); }
 async function addPrepayment(){
   const monthVal = document.getElementById('pp_month').value; // yyyy-mm
   if(!monthVal){ toast("Ойни танланг"); return; }
   const kind = document.getElementById('pp_kind').value;
   const volEl = document.getElementById('pp_volume');
   const volume_m3 = (kind==='gaz' && volEl && volEl.value!=='') ? parseFloat(volEl.value) : null;
+  { const amt = parseFloat(document.getElementById('pp_amount').value)||0;
+    if(!(amt>0)){ toast("Суммани киритинг"); return; }
+    const ex = state.prepayments.find(x=>x.month && x.month.slice(0,7)===monthVal && x.kind===kind);
+    if(!askConfirm('Prepayment', [['Жой', placeName('metan')], ['Ой', monthVal], ['Тури', ppKindLabel(kind)], ['Сумма', fmt(amt)+' сўм'], ['Ҳажм', volume_m3!=null ? fmt(volume_m3)+' м³' : null]],
+       ex ? `Бу ой учун аллақачон ${fmt(ex.amount)} сўм бор — алмаштирилади` : null)) return; }
   const { error } = await sb.from('prepayments').upsert({
     ...(prepayBranchOn() ? { branch: curBranch() } : {}),
     month: monthVal+'-01', kind,
@@ -4137,6 +4159,9 @@ async function deleteOtherExpense(id){
 async function addOtherExpense(station){
   station = station || 'metan';
   const catEl = document.getElementById('oe_cat_'+station);
+  { const amt = parseFloat(document.getElementById('oe_amount_'+station).value)||0;
+    if(!(amt>0)){ toast("Суммани киритинг"); return; }
+    if(!askConfirm('Харажат', [['Жой', placeName(station)], ['Сана', document.getElementById('oe_date_'+station).value], ['Изоҳ', document.getElementById('oe_desc_'+station).value.trim()], ['Сумма', fmt(amt)+' сўм']])) return; }
   const { error } = await sb.from('other_expenses').insert({
     ...branchField(),
     date: document.getElementById('oe_date_'+station).value,
@@ -4959,6 +4984,7 @@ function startEditBenzinEntry(id){
 async function saveBenzinEntryEdit(id){
   const e = state.benzinEntries.find(x=>x.id===id);
   if(!e) return;
+  if(!confirm(`${e.date} ҳисоботидаги ўзгаришлар сақлансинми?\n(Ўзгариш тарихига ёзилади)`)) return;
   const updates = {};
   const logRows = [];
   const compName = cid => (state.companies.find(c=>c.id===cid)||{}).name || '—';
@@ -5109,6 +5135,7 @@ async function saveBenzinDeliveryEdit(id){
     }
   });
   if(!Object.keys(updates).length){ toast("Ҳеч нарса ўзгармади"); document.getElementById('bdEditArea_'+id).innerHTML=''; return; }
+  if(!askConfirm('Кирим ўзгартирилади', logRows.map(r=>[r.field_name, `${r.old_value??'—'} → ${r.new_value??'—'}`]))) return;
   const { error } = await sb.from('benzin_deliveries').update(updates).eq('id', id);
   if(error){ toast("Хатолик: "+error.message); return; }
   if(logRows.length) await sb.from('entry_edit_log').insert(logRows);
@@ -5874,6 +5901,7 @@ async function bzBatchApply(ftId, price){
   if(!date) return;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){ toast("Сана нотўғри"); return; }
   const row = fuelPriceRowFor(ftId, date);
+  if(!askConfirm('Сотув нархини қўйиш', [['Жой', placeName('benzin')], ['Тури', fuelTypeName(ftId)], ['Қайси санадан', date], ['Янги нарх', fmt(price)+' сўм/л'], ['Ҳозирги нарх', fmt(Number(row.sale_price)||0)+' сўм/л']])) return;
   const { error } = await sb.from('fuel_prices').upsert({
     ...sbField(), fuel_type_id: ftId, effective_date: date, sale_price: price, cost_price: 0, excise: Number(row.excise)||0,
     created_by_name: state.profile.full_name
@@ -5954,6 +5982,7 @@ async function addBenzinDelivery(){
   const liters = parseFloat(document.getElementById('bd_liters').value);
   const totalSum = parseFloat(document.getElementById('bd_sum').value);
   if(!date || !liters || !totalSum){ toast("Сана, литр ва суммани киритинг"); return; }
+  if(!askConfirm('Бензин кирими', [['Жой', placeName('benzin')], ['Сана', date], ['Тури', fuelTypeName(fuelId)], ['ТТН', document.getElementById('bd_ttn').value.trim()], ['Литр', fmt(liters)+' л'], ['Жами сумма', fmt(totalSum)+' сўм'], ['Таннарх', fmt(Math.round(totalSum/liters))+' сўм/л']])) return;
 
   if(trainingMode){
     toast("🎓 Машқ якунланди — бу ҳеч нарса базага ёзилмади ва расм юкланмади");
@@ -6017,6 +6046,7 @@ async function addFuelPrice(){
   const cost = 0;
   const excise = Number(fuelPriceRowFor(fuelId, date||todayISO()).excise)||0; // жорий акциз сақланади
   if(!date || !price){ toast("Сана ва нархни киритинг"); return; }
+  if(!askConfirm('Сотув нархи', [['Жой', placeName('benzin')], ['Тури', fuelTypeName(fuelId)], ['Қайси санадан', date], ['Янги нарх', fmt(price)+' сўм/л'], ['Ҳозирги нарх', fmt(Number(fuelPriceRowFor(fuelId,date).sale_price)||0)+' сўм/л']])) return;
   const { error } = await sb.from('fuel_prices').upsert({
     ...sbField(), fuel_type_id: fuelId, effective_date: date, sale_price: price, cost_price: cost, excise: excise,
     created_by_name: state.profile.full_name
@@ -6178,6 +6208,8 @@ async function addEmployeeSalaryFor(employeeId){
   const date = document.getElementById('sal_date_detail').value;
   const amount = parseFloat(document.getElementById('sal_amount_detail').value);
   if(!date || !amount){ toast("Сана ва суммани киритинг"); return; }
+  { const en = (state.employees.find(e=>e.id===employeeId)||{}).full_name;
+    if(!askConfirm('Ойлик', [['Ходим', en], ['Қайси санадан', date], ['Ойлик', fmt(amount)+' сўм']])) return; }
   const { error } = await sb.from('employee_salaries').upsert({
     employee_id: employeeId, effective_date: date, amount, created_by_name: state.profile.full_name
   }, {onConflict:'employee_id,effective_date'});
