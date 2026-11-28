@@ -229,7 +229,19 @@ tbody tr:hover td{background:var(--surface-2)}
    icon-badge карточкалар орқали кўрсатиш (Soliq-иловаси услуби). */
 .nav-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
 @media (min-width:480px){.nav-grid{grid-template-columns:repeat(3,1fr)}}
-.nav-tile{display:flex;flex-direction:column;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:20px 10px;cursor:pointer;text-align:center;-webkit-tap-highlight-color:transparent;transition:box-shadow .15s,border-color .15s,transform .1s}
+.nav-tile{aspect-ratio:1/1;justify-content:center;display:flex;flex-direction:column;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:20px 10px;cursor:pointer;text-align:center;-webkit-tap-highlight-color:transparent;transition:box-shadow .15s,border-color .15s,transform .1s}
+.back-chip{display:inline-flex;align-items:center;gap:4px;margin:0 0 10px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--navy);font-weight:700;font-size:.85rem;cursor:pointer}
+.drawer-place{display:flex;align-items:center;gap:12px;width:calc(100% - 20px);margin:6px 10px;padding:12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);text-align:left;cursor:pointer;color:inherit;font:inherit}
+.drawer-place b{display:block;font-size:.98rem}.drawer-place small{display:block;color:var(--muted,#6b7a90);font-size:.78rem;margin-top:2px}
+.drawer-place.active{border-color:var(--accent);background:var(--accent-wash)}
+.drawer-place-ic{flex-shrink:0;width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--navy);color:#fff}
+.bz-fuel-head{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 6px}
+.batch-card{border:1px solid var(--border);border-left:5px solid var(--border);border-radius:var(--r-md);padding:12px;margin-bottom:8px;background:var(--surface)}
+.batch-card.now{border-left-color:var(--accent);background:var(--accent-wash)}
+.batch-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.batch-tag{font-weight:800;font-size:.8rem;color:var(--navy)}
+.batch-bar{height:8px;border-radius:99px;background:var(--navy-wash);overflow:hidden;margin-bottom:8px}.batch-bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.link-btn{background:none;border:none;color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;font:inherit}
 .nav-tile:hover{box-shadow:var(--shadow-md);border-color:var(--accent)}
 .nav-tile:active{transform:scale(.97)}
 .nav-tile-icon{width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:var(--navy-wash);color:var(--navy)}
@@ -563,8 +575,9 @@ function megaChipGo(st){
     {metan:'entry',    benzin:'bz_daily'}
   ];
   let tab = defs[st];
+  if(activeTab==='home') tab = 'home';
   const kind = kinds.find(k=> k[currentStation]===activeTab);
-  if(kind && kind[st] && tabsForRole(state.profile.role, st, 'mega').some(t=>t[0]===kind[st])) tab = kind[st];
+  if(tab!=='home' && kind && kind[st] && tabsForRole(state.profile.role, st, 'mega').some(t=>t[0]===kind[st])) tab = kind[st];
   goToStationTab(st, tab, 'mega');
 }
 function settingsBannerHtml(station){
@@ -672,6 +685,22 @@ function userInitials(name){
   if(!parts.length) return '?';
   return (parts[0][0] + (parts[1]?parts[1][0]:'')).toUpperCase();
 }
+// Ихчам чап меню: фақат "жойлар" рўйхати (аккордеон ва узун бандлар йўқ).
+// Бўлимлар ичига кириш — жой босилганда чиқадиган катакчалар (квадрат иконкалар) орқали.
+function drawerPlaceRows(role){
+  const al = allowedBranches();
+  const ic = st => (st==='metan' ? stationIconSvg(STATION_ICON_FLAME) : stationIconSvg(STATION_ICON_FUEL)).replace('<svg ','<svg class="tab-icon" width="20" height="20" ');
+  const akey = domainKey(currentStation, curBranch());
+  const row = (key, label, sub, icon, onclick)=>`<button class="drawer-place${akey===key?' active':''}" onclick="${onclick};closeSideMenu()"><span class="drawer-place-ic">${icon}</span><span><b>${label}</b><small>${sub}</small></span></button>`;
+  let out = '';
+  if(al.includes('mangit')){
+    if(tabsForRole(role,'metan','mangit').length) out += row('metan','Мангит Метан','Газ заправка',ic('metan'),`goToStationTab('metan','home','mangit')`);
+    if(tabsForRole(role,'benzin','mangit').length) out += row('benzin','Йўлдош Ибрагим','Бензин заправка',ic('benzin'),`goToStationTab('benzin','home','mangit')`);
+  }
+  if(branchesOn() && al.includes('mega')) out += row('mega','Мега тармоқ','Бензин · Метан · Пропан',ic('benzin'),`goToStationTab('benzin','home','mega')`);
+  if(tabsForRole(role,'umumiy').length) out += row('umumiy','Умумий ҳисобот','Барча жойлар йиғиндиси',tabIconSvg('dashboard'),`goToStationTab('umumiy','dashboard')`);
+  return out;
+}
 function tplSideMenu(){
   const role = state.profile.role;
   const isMultiStation = (state.profile.station || 'both') === 'both';
@@ -705,8 +734,8 @@ function tplSideMenu(){
     return `
     ${head}
     <button class="drawer-item${currentStation==='home'?' active':''}" onclick="goHome();closeSideMenu()">${tabIconSvg('overview')||`<svg class="tab-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>`}<span>Бош саҳифа</span></button>
-    ${placeGroups(role)}
-    ${domainGroup('umumiy','Умумий ҳисобот', `<svg class="tab-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/></svg>`)}
+    ${drawerPlaceRows(role)}
+    ${false ? domainGroup('umumiy','Умумий ҳисобот', `<svg class="tab-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/></svg>`) : ''}
     <div class="drawer-divider"></div>
     ${logoutBtn}`;
   }
@@ -1977,6 +2006,7 @@ function renderShell(){
     <div id="offlineBanner"></div>
     ${megaSubnavHtml()}
     <div class="tabs" id="tabsRow" style="${isMultiStation?'display:none':''}"></div>
+    ${(isMultiStation && activeTab!=='home' && tabs.length>1) ? `<button class="back-chip" onclick="switchTab('home')">‹ Бўлимлар</button>` : ''}
     <div id="tabBody"></div>
     <button class="scroll-top-btn" id="scrollTopBtn" onclick="window.scrollTo({top:0,behavior:'smooth'})" aria-label="Тепага">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>
@@ -2023,11 +2053,11 @@ function domainNavButtonsHtml(activeDomain){
   const ic = (st)=> mk(st).replace('width="24" height="24"','class="tab-icon" width="22" height="22"');
   const items = [{ key:'home', grp:'overview', label:'Бош саҳифа', onclick:`goHome()`, icon:homeIcon }];
   if(al.includes('mangit')){
-    items.push({ key:'metan', grp:'work', label:'Мангит Метан', onclick:`goToStationTab('metan','${metanDef}','mangit')`, icon: ic('metan') });
-    items.push({ key:'benzin', grp:'reports', label:'Йўлдош Ибрагим', onclick:`goToStationTab('benzin','${benzinDef}','mangit')`, icon: ic('benzin') });
+    items.push({ key:'metan', grp:'work', label:'Мангит Метан', onclick:`goToStationTab('metan','home','mangit')`, icon: ic('metan') });
+    items.push({ key:'benzin', grp:'reports', label:'Йўлдош Ибрагим', onclick:`goToStationTab('benzin','home','mangit')`, icon: ic('benzin') });
   }
   if(branchesOn() && al.includes('mega')){
-    items.push({ key:'mega', grp:'work', label:'Мега тармоқ', onclick:`goToStationTab('benzin','${benzinDef}','mega')`, icon: ic('benzin') });
+    items.push({ key:'mega', grp:'work', label:'Мега тармоқ', onclick:`goToStationTab('benzin','home','mega')`, icon: ic('benzin') });
   }
   items.push({ key:'umumiy', grp:'manage', label:'Умумий', onclick:`goToStationTab('umumiy','dashboard')`, icon: tabIconSvg('dashboard') });
   const actKey = domainKey(activeDomain, curBranch());
@@ -2147,8 +2177,10 @@ function tplHomeGrid(tabs){
       <div class="nav-grid">${items}</div>
     </div>`;
   }).join('');
-  return `<h2 style="margin-top:4px">Бош саҳифа</h2>
-  <p class="hint" style="margin-bottom:16px">Керакли бўлимни танланг.</p>
+  const isBz = currentStation==='benzin';
+  return `${isBz ? bzBatchesPanelHtml() : ''}
+  <h2 style="margin-top:14px">Бўлимлар</h2>
+  <p class="hint" style="margin-bottom:12px">Керакли бўлимни танланг.</p>
   ${sections}`;
 }
 // Рўйхатдан ўтгандан кейинги (ёки станция алмаштиргандаги) танлов экрани.
@@ -5620,6 +5652,105 @@ function bzRecoBaseline(){
   });
   if(!L) return null;
   return { netPerL: net/L, fixedPerL: fixed/L, months: used };
+}
+// ============================================================
+// ПАРТИЯЛАР — ҳар бир кирим партияси: қолдиғи, таннархи, тавсия этилган
+// сотув нархи. Тугаган партия рўйхатдан ўзи тушади (ФИФО).
+// ============================================================
+function bzBatchState(){
+  const sold = {};
+  Object.values(benzinComputeAll()).forEach(c=>{
+    Object.keys(c.soldByFuel).forEach(f=>{ sold[f] = (sold[f]||0) + c.soldByFuel[f]; });
+  });
+  const byFuel = {};
+  state.benzinDeliveries.map((d,i)=>({d,i}))
+    .sort((a,b)=> a.d.date<b.d.date?-1 : a.d.date>b.d.date?1 : a.i-b.i)
+    .forEach(({d})=>{
+      const liters = Number(d.liters)||0, sum = Number(d.total_sum)||0;
+      (byFuel[d.fuel_type_id] = byFuel[d.fuel_type_id] || []).push({
+        id:d.id, date:d.date, ttn:d.ttn_number||'', liters, remaining:liters,
+        cost: (sum>0 && liters>0) ? sum/liters : null });
+    });
+  Object.keys(byFuel).forEach(f=>{
+    let need = sold[f]||0;
+    byFuel[f].forEach(b=>{ const t = Math.min(b.remaining, need); b.remaining -= t; need -= t; });
+  });
+  return byFuel;
+}
+function bzBatchParams(ftId, cost, date){
+  const base = bzRecoBaseline(), cfg = bzRecoCfg();
+  const row = fuelPriceRowFor(ftId, date), tax = taxFor(date);
+  return { row, p:{ cost, excise: Number(row.excise)||0,
+    extra: cfg.extra!=null ? cfg.extra : 0,
+    fixed: cfg.fix!=null ? cfg.fix : (base ? base.fixedPerL : 0),
+    netTarget: cfg.net!=null ? cfg.net : (base ? base.netPerL : 0),
+    nds: Number(tax.nds_rate)||0, profitRate: Number(tax.profit_tax_rate)||0 }, hasBase: !!base || cfg.net!=null };
+}
+function bzBatchesPanelHtml(){
+  const role = state.profile.role, today = todayISO();
+  const st = bzBatchState();
+  let cards = '', done = '', anyBase = true;
+  state.fuelTypes.forEach(ft=>{
+    const list = st[ft.id]; if(!list || !list.length) return;
+    const active = list.filter(b=>b.remaining>0.5), finished = list.filter(b=>b.remaining<=0.5);
+    finished.slice(-4).forEach(b=>{ done += `<div class="pl-row"><span>${esc(ft.name)} · ${esc(b.date)} · ТТН ${esc(b.ttn||'—')}</span><span>${fmt(b.liters)} л · ${b.cost?fmt(b.cost)+' сўм/л':'—'}</span></div>`; });
+    if(!active.length) return;
+    const stock = active.reduce((s,b)=>s+b.remaining,0);
+    cards += `<div class="bz-fuel-head"><b>${esc(ft.name)}</b><span class="hint">Қолдиқ ${fmt(Math.round(stock))} л · ${active.length} та партия</span></div>`;
+    active.forEach((b,idx)=>{
+      const cost = b.cost;
+      let priceBlock = `<div class="hint">Таннарх ёзилмаган — тавсия ҳисобланмайди</div>`;
+      if(cost){
+        const {row,p,hasBase} = bzBatchParams(ft.id, cost, today);
+        if(!hasBase) anyBase = false;
+        const reco = Math.ceil(bzRecoCalc(p)/100)*100, cur = Number(row.sale_price)||0;
+        const net = bzNetPerLAt(cur,p), ok = net >= p.netTarget-1, diff = reco-cur;
+        priceBlock = `
+          <div class="pl-row"><span>Таннарх</span><span>${fmt(cost)} сўм/л</span></div>
+          <div class="pl-row pl-bold"><span>Тавсия нарх</span><span style="font-size:1.12em">${fmt(reco)} сўм/л</span></div>
+          <div class="pl-row"><span>Ҳозирги нарх</span><span class="${ok?'good-text':'bad-text'}">${fmt(cur)} ${ok?'✓':'· '+(diff>0?'+'+fmt(diff)+' керак':'')}</span></div>
+          ${role==='ceo' ? `<button class="btn small" style="margin-top:8px;width:100%" onclick="bzBatchApply('${ft.id}',${reco})">Шу нархни қўйиш</button>` : ''}`;
+      }
+      const pct = Math.max(2, Math.round(b.remaining/b.liters*100));
+      cards += `<div class="batch-card${idx===0?' now':''}">
+        <div class="batch-top"><span class="batch-tag">${idx===0?'Ҳозир сотилмоқда':'Навбатда'}</span><span class="hint">${esc(b.date)} · ТТН ${esc(b.ttn||'—')}</span></div>
+        <div class="batch-bar"><i style="width:${pct}%"></i></div>
+        <div class="pl-row"><span>Қолган</span><span><b>${fmt(Math.round(b.remaining))}</b> / ${fmt(b.liters)} л</span></div>
+        ${priceBlock}
+      </div>`;
+    });
+  });
+  if(!cards && !done) return '';
+  const base = bzRecoBaseline(), cfg = bzRecoCfg();
+  const goal = cfg.net!=null ? cfg.net : (base ? Math.round(base.netPerL) : 0);
+  return `<div class="card bz-batches">
+    <div class="section-title"><h2>Партиялар ва нарх</h2></div>
+    <p class="hint">Тугаган партия рўйхатдан ўзи тушади. Нархни ўзингиз танлаб қўясиз.</p>
+    ${cards || '<div class="empty">Фаол партия йўқ</div>'}
+    <div class="hint" style="margin-top:8px">Мақсад: соф фойда ${fmt(goal)} сўм/л${anyBase?'':' · ⚠ тўлиқ ой маълумоти йўқ, мақсадни киритинг'} ${role==='ceo'?`<button class="link-btn" onclick="bzBatchGoal()">ўзгартириш</button>`:''}</div>
+    ${done ? `<details style="margin-top:8px"><summary class="hint">Тугаган партиялар</summary>${done}</details>` : ''}
+  </div>`;
+}
+function bzBatchGoal(){
+  const cfg = bzRecoCfg(), base = bzRecoBaseline();
+  const cur = cfg.net!=null ? cfg.net : (base ? Math.round(base.netPerL) : 0);
+  const v = prompt('Мақсад: соф фойда (сўм/литр)', String(cur));
+  if(v===null) return;
+  const n = parseFloat(v); if(isNaN(n)){ toast("Рақам киритинг"); return; }
+  cfg.net = n; bzRecoSaveCfg(cfg); renderTab();
+}
+async function bzBatchApply(ftId, price){
+  if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
+  const date = prompt(`${fuelTypeName(ftId)} нархи ${fmt(price)} сўм/л — қайси санадан бошлаб? (ЙИЛ-ОЙ-КУН)`, todayISO());
+  if(!date) return;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){ toast("Сана нотўғри"); return; }
+  const row = fuelPriceRowFor(ftId, date);
+  const { error } = await sb.from('fuel_prices').upsert({
+    ...sbField(), fuel_type_id: ftId, effective_date: date, sale_price: price, cost_price: 0, excise: Number(row.excise)||0,
+    created_by_name: state.profile.full_name
+  }, {onConflict:sbConflict('fuel_type_id,effective_date')});
+  if(error){ toast("Хатолик: "+error.message); return; }
+  toast("Нарх қўйилди ✓ (калонкада ҳам ўзгартиришни унутманг)"); await loadAll(); renderTab();
 }
 function bzRecoCalc(p){
   const k = p.nds/(1+p.nds);
