@@ -472,6 +472,12 @@ function settingsBranchOn(){
   const r = state.raw && state.raw.fuelPrices;
   return !!(r && r.length && Object.prototype.hasOwnProperty.call(r[0],'branch'));
 }
+// 006_prepayments_branch.sql қилинганми (prepayments жадвалида branch устуни борми)
+function prepayBranchOn(){
+  if(!settingsBranchOn()) return false;
+  const r = state.raw && state.raw.prepayments;
+  return !!(r && r.length && Object.prototype.hasOwnProperty.call(r[0],'branch'));
+}
 function sbField(){ return settingsBranchOn() ? { branch: curBranch() } : {}; }
 function sbConflict(cols){ return settingsBranchOn() ? cols+',branch' : cols; }
 function branchesOn(){ return !!(state.profile && Object.prototype.hasOwnProperty.call(state.profile,'branch')); }
@@ -493,13 +499,14 @@ function isMainBranch(){ return curBranch()==='mangit'; }
 // Янги ёзувга қўшиладиган филиал майдони (миграциясиз — бўш, хато бермайди)
 function branchField(){ return branchesOn() ? { branch: curBranch() } : {}; }
 function applyBranchScope(){
-  if(!state.raw){ state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries']).forEach(k=>{ state.raw[k] = state[k] || []; }); }
+  if(!state.raw){ state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries','prepayments']).forEach(k=>{ state.raw[k] = state[k] || []; }); }
   const on = branchesOn(), b = curBranch();
   const inB = r => !on || (r.branch||'mangit')===b;
   BRANCH_SCOPED.forEach(k=>{ state[k] = state.raw[k].filter(inB); });
   // Созламалар: 005 миграцияси қилинган бўлсагина филиал бўйича ажратилади
   const sOn = settingsBranchOn();
   BRANCH_SCOPED_SETTINGS.forEach(k=>{ state[k] = sOn ? state.raw[k].filter(inB) : state.raw[k]; });
+  state.prepayments = prepayBranchOn() ? state.raw.prepayments.filter(inB) : state.raw.prepayments;
   { const ids = new Set(state.employees.map(e=>e.id));
     state.employeeSalaries = sOn ? state.raw.employeeSalaries.filter(x=>ids.has(x.employee_id)) : state.raw.employeeSalaries; }
   if(on){
@@ -1185,7 +1192,7 @@ async function loadAll(){
   state.entryEditLog = entryEditLog.data || [];
   state.bankTx = bankTx.data || [];
   state.projectNotes = projectNotes.data || [];
-  state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries']).forEach(k=>{ state.raw[k] = state[k] || []; });
+  state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries','prepayments']).forEach(k=>{ state.raw[k] = state[k] || []; });
   if(!state.branch) initBranch();
   applyBranchScope();
   await loadFillsData();
@@ -4099,12 +4106,13 @@ async function addPrepayment(){
   const volEl = document.getElementById('pp_volume');
   const volume_m3 = (kind==='gaz' && volEl && volEl.value!=='') ? parseFloat(volEl.value) : null;
   const { error } = await sb.from('prepayments').upsert({
+    ...(prepayBranchOn() ? { branch: curBranch() } : {}),
     month: monthVal+'-01', kind,
     amount: parseFloat(document.getElementById('pp_amount').value)||0,
     volume_m3,
     note: document.getElementById('pp_note').value.trim()||null,
     created_by_name: state.profile.full_name
-  }, { onConflict: 'month,kind' });
+  }, { onConflict: prepayBranchOn() ? 'month,kind,branch' : 'month,kind' });
   if(error){ toast("Хатолик: "+error.message); return; }
   toast("Сақланди ✓");
   closeSheet();
