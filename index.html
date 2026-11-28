@@ -242,20 +242,6 @@ tbody tr:hover td{background:var(--surface-2)}
 .lg{display:inline-flex;align-items:center;gap:4px}.lg .seg{display:inline-block;width:9px;height:9px;border-radius:3px}
 .seg-cost{background:#64748B}.seg-excise{background:#E08A1E}.seg-nds{background:#7C3AED}.seg-fixed{background:#D4A017}.seg-tax{background:#D9534F}.seg-net{background:#10B981}
 .px-more{margin-top:8px}.px-more summary{cursor:pointer;font-size:.8rem;font-weight:700;color:var(--accent)}
-body{--place:#3B8FE0}
-body[data-place="metan"]{--bg:#F3F9F6;--place:#3FB58D}
-body[data-place="benzin"]{--bg:#F4F7FB;--place:#4B97E6}
-body[data-place="mega"]{--bg:#F7F4FC;--place:#9A82DE}
-body[data-place="umumiy"]{--bg:#F4F5F7;--place:#8695AA}
-@media (prefers-color-scheme: dark){
-  body[data-place="metan"]{--bg:#0A1A16}
-  body[data-place="mega"]{--bg:#110D1F}
-  body[data-place="umumiy"]{--bg:#0E1319}
-}
-.topbar{box-shadow:inset 0 -4px 0 var(--place)}
-.bottomnav{box-shadow:inset 0 3px 0 var(--place)}
-.mega-chip.active{background:var(--place);border-color:var(--place);color:#fff}
-.drawer-place.active{border-color:var(--place)}
 .back-chip{display:inline-flex;align-items:center;gap:4px;margin:0 0 10px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--navy);font-weight:700;font-size:.85rem;cursor:pointer}
 .drawer-place{display:flex;align-items:center;gap:12px;width:calc(100% - 20px);margin:6px 10px;padding:12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);text-align:left;cursor:pointer;color:inherit;font:inherit}
 .drawer-place b{display:block;font-size:.98rem}.drawer-place small{display:block;color:var(--muted,#6b7a90);font-size:.78rem;margin-top:2px}
@@ -2015,7 +2001,6 @@ function applyPlaceTheme(){
 }
 function renderShell(){
   const role = state.profile.role;
-  applyPlaceTheme();
   if(currentStation === 'home'){ renderHomeShell(); return; }
   if(currentStation === null){ renderStationPicker(); return; }
   const nav = navTabsFor(role, currentStation);
