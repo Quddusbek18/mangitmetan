@@ -5130,9 +5130,63 @@ async function deleteBenzinDelivery(id){
   if(dateEl && d){ dateEl.value = d.date; renderBenzinDeliveryReportDetail(); }
 }
 
+// Акциз солиғи — нархдан АЛОҲИДА блок (сўм/литр, ёқилғи тури бўйича, санадан бошлаб).
+function exciseCardHtml(){
+  const today = todayISO();
+  const fts = state.fuelTypes.filter(f=>state.fuelPrices.some(p=>p.fuel_type_id===f.id));
+  const tiles = fts.map(f=>`<div class="tile"><div class="label">${esc(f.name)}</div><div class="value">${fmt(Number(fuelPriceRowFor(f.id,today).excise)||0)}</div></div>`).join('');
+  const hist = [];
+  fts.forEach(f=>{
+    let prev = null;
+    state.fuelPrices.filter(p=>p.fuel_type_id===f.id).slice().sort((a,b)=>a.effective_date.localeCompare(b.effective_date)).forEach(p=>{
+      const ex = Number(p.excise)||0;
+      if(prev===null || ex!==prev) hist.push({ft:f.name, date:p.effective_date, ex});
+      prev = ex;
+    });
+  });
+  hist.sort((a,b)=> b.date.localeCompare(a.date));
+  return `<div class="card group-tax">
+    <div class="section-title"><h2>Акциз солиғи</h2></div>
+    <p class="hint">Ҳар бир ёқилғи тури учун 1 литрга акциз (сўм/л). Ўзгартирсангиз — танланган санадан бошлаб ва ундан кейинги нархларга ҳам қўлланади.</p>
+    ${tiles ? `<div class="tile-row">${tiles}</div><p class="hint">Бугунги ҳолат.</p>` : '<div class="empty">Аввал ёқилғи нархини киритинг</div>'}
+    <div class="confirm-wrap" style="margin-top:10px">
+      <div class="row">
+        <div class="field"><label>Қайси турга</label><select id="ex_fuel">${fts.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Қайси санадан</label><input type="date" id="ex_date" value="${today}"></div>
+        <div class="field"><label>Акциз (сўм/л)</label><input type="number" id="ex_val" placeholder="масалан 525"></div>
+      </div>
+      <label style="display:flex;gap:6px;align-items:center;margin:8px 0"><input type="checkbox" id="ex_confirm" style="width:auto"> Ҳа, акциз ставкаси ҳақиқатан шундай</label>
+      <button class="btn small" onclick="addFuelExcise()">Акцизни сақлаш</button>
+    </div>
+    ${hist.length ? `<h3 style="margin-top:14px">Ўзгариш тарихи</h3>
+    <div class="table-wrap"><table><thead><tr><th>Тур</th><th>Сана (дан)</th><th>Акциз</th></tr></thead><tbody>${hist.map(h=>`<tr><td>${esc(h.ft)}</td><td>${h.date}</td><td>${fmt(h.ex)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  </div>`;
+}
+async function addFuelExcise(){
+  if(!document.getElementById('ex_confirm').checked){ toast("Аввал тасдиқланг"); return; }
+  const fuelId = document.getElementById('ex_fuel').value;
+  const date = document.getElementById('ex_date').value;
+  const val = parseFloat(document.getElementById('ex_val').value);
+  if(!fuelId || !date || isNaN(val) || val<0){ toast("Тур, сана ва акцизни киритинг"); return; }
+  if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
+  const row = fuelPriceRowFor(fuelId, date);
+  if(!(Number(row.sale_price)>0)){ toast("Аввал шу тур учун сотув нархини киритинг"); return; }
+  const { error } = await sb.from('fuel_prices').upsert({
+    ...sbField(), fuel_type_id: fuelId, effective_date: date, sale_price: row.sale_price, cost_price: Number(row.cost_price)||0, excise: val,
+    created_by_name: state.profile.full_name
+  }, {onConflict:sbConflict('fuel_type_id,effective_date')});
+  if(error){ toast("Хатолик: "+error.message); return; }
+  // шу санадан кейинги нарх ёзувлари ҳам янги акцизни олсин
+  let q = sb.from('fuel_prices').update({ excise: val }).eq('fuel_type_id', fuelId).gt('effective_date', date);
+  if(settingsBranchOn()) q = q.eq('branch', curBranch());
+  const r2 = await q;
+  if(r2.error){ toast("Хатолик: "+r2.error.message); return; }
+  toast("Акциз сақланди ✓"); await loadAll(); renderTab();
+}
 function tplBenzinSettings(){
   return `
   ${settingsBannerHtml('benzin')}
+  ${exciseCardHtml()}
   <div class="card group-settings">
     <div class="section-title"><h2>Бензин созламалари</h2></div>
     <p class="hint">Янги ёқилғи тури, нарх ва калонкаларга қайси марка бириктирилганини шу ерда бошқарасиз.</p>
@@ -5146,10 +5200,9 @@ function tplBenzinSettings(){
         <div class="field"><label>Нарх — қайси турга</label><select id="fp_fuel">${state.fuelTypes.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Амал қилиш санаси</label><input type="date" id="fp_date"></div>
         <div class="field"><label>Сотув нархи (сўм/л)</label><input type="number" id="fp_price"></div>
-        <div class="field"><label>Акциз (сўм/л)</label><input type="number" id="fp_excise" placeholder="ҳозирча номаълум бўлса 0"></div>
         <div class="field" style="flex:0 0 auto;align-self:flex-end"><button class="btn small" onclick="addFuelPrice()">Нарх қўшиш</button></div>
       </div>
-      <p class="hint" style="margin-top:6px">⚠ Акциз ставкасини аниқ билмасангиз, 0 қолдиринг ва бухгалтер билан аниқлаштиргандан кейин киритинг — 0 турганда Бензин ҳисоб-китобида акциз чиқармайди (кам кўрсатилган фойда/солиқ хавфи бор!). Таннарх бу ерда қўлда киритилмайди — у "Бензин қабул қилиш" формасидаги ҳар бир накладнойнинг ҳақиқий суммасидан (ФИФО тартибида) автоматик ҳисобланади.</p>
+      <p class="hint" style="margin-top:6px">Акциз бу ерда эмас — пастдаги алоҳида «Акциз солиғи» блокида киритилади. Янги нарх жорий акцизни ўзи олади.</p>
     </div>
     <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Тур</th><th>Сана</th><th>Сотув</th><th>Акциз</th></tr></thead>
       <tbody>${state.fuelPrices.map(p=>`<tr><td>${fuelTypeName(p.fuel_type_id)}</td><td>${p.effective_date}</td><td>${fmt(p.sale_price)}</td><td>${fmt(p.excise)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Ҳали киритилмаган</td></tr>'}</tbody></table></div>
@@ -5962,7 +6015,7 @@ async function addFuelPrice(){
   // ёзувларидан ФИФО тартибида автоматик ҳисобланади (қаранг: benzinFifoCogs()).
   // Бу 0 фақат партиялар тугаб қолганда ёки таннархи ёзилмаган кунларда захира сифатида ишлатилади.
   const cost = 0;
-  const excise = parseFloat(document.getElementById('fp_excise').value)||0;
+  const excise = Number(fuelPriceRowFor(fuelId, date||todayISO()).excise)||0; // жорий акциз сақланади
   if(!date || !price){ toast("Сана ва нархни киритинг"); return; }
   const { error } = await sb.from('fuel_prices').upsert({
     ...sbField(), fuel_type_id: fuelId, effective_date: date, sale_price: price, cost_price: cost, excise: excise,
