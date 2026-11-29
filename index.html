@@ -1192,6 +1192,7 @@ async function loadAll(){
   state.entryEditLog = entryEditLog.data || [];
   state.bankTx = bankTx.data || [];
   state.projectNotes = projectNotes.data || [];
+  await loadPumpDaily();
   state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries','prepayments']).forEach(k=>{ state.raw[k] = state[k] || []; });
   if(!state.branch) initBranch();
   applyBranchScope();
@@ -4438,6 +4439,39 @@ function dispenserBaseline(dispenserId){
 // Барча кунлар бўйича хронологик тартибда сотилган литрни ҳисоблайди
 // (ҳар калонка учун кетма-кет фарқ), кейин ёқилғи тури бўйича жамлайди.
 // Заҳира (стоk) ва ойлик/умумий ҳисоботлар шундан фойдаланади.
+// ---- Мега: колонка тизими (FCMC) маълумотидан кунлик ҳисоб ----
+async function loadPumpDaily(){
+  try{
+    const { data, error } = await sb.from('pump_daily').select('day,product,soni,litr,summa').eq('branch','mega').order('day').limit(5000);
+    if(!error && data) state.pumpDaily = data;
+  }catch(e){}
+  if(!state.pumpDaily) state.pumpDaily = [];
+}
+function pumpNorm(s){
+  const m = {'А':'A','И':'I','Д':'D','З':'Z','Е':'E','Л':'L','Т':'T','О':'O','П':'P','Р':'R','С':'S','Н':'N','К':'K','М':'M','В':'V','Х':'X'};
+  return String(s||'').toUpperCase().split('').map(c=>m[c]||c).join('').replace(/[^A-Z0-9]/g,'');
+}
+function pumpFuelId(product){
+  const n = pumpNorm(product); if(!n) return null;
+  let f = state.fuelTypes.find(x=>pumpNorm(x.name)===n);
+  if(!f && n.startsWith('DIZ')) f = state.fuelTypes.find(x=>pumpNorm(x.name).startsWith('DIZ'));
+  return f ? f.id : null;
+}
+// Шу кун учун колонка тизимидан: ёқилғи бўйича литр ва сумма (ҳақиқий нарх билан).
+function pumpDayByFuel(date){
+  const out = { byFuel:{}, unmapped:[], totalL:0, totalS:0, n:0 };
+  (state.pumpDaily||[]).forEach(r=>{
+    if(String(r.day).slice(0,10)!==date) return;
+    const l = Number(r.litr)||0, sm = Number(r.summa)||0;
+    out.totalL += l; out.totalS += sm; out.n += Number(r.soni)||0;
+    const id = pumpFuelId(r.product);
+    if(!id){ out.unmapped.push(r.product||'—'); return; }
+    const o = out.byFuel[id] = out.byFuel[id] || {l:0, s:0};
+    o.l += l; o.s += sm;
+  });
+  return out;
+}
+function isMegaAuto(){ return branchesOn() && curBranch()==='mega'; }
 function benzinComputeAll(){
   const asc = state.benzinEntries.slice().sort((a,b)=> a.date < b.date ? -1 : (a.date > b.date ? 1 : 0));
   const lastReading = {};
@@ -4445,6 +4479,13 @@ function benzinComputeAll(){
   asc.forEach(e=>{
     const soldByFuel = {};
     let revenue = 0;
+    if(e.readings && e.readings._auto){
+      const pd = pumpDayByFuel(e.date);
+      Object.keys(pd.byFuel).forEach(id=>{ soldByFuel[id] = pd.byFuel[id].l; });
+      revenue = pd.totalS;
+      result[e.id] = { soldByFuel, revenue, auto:true };
+      return;
+    }
     state.dispensers.forEach(d=>{
       const reading = (e.readings||{})[d.id];
       if(reading === undefined || reading === null) return;
@@ -4770,7 +4811,7 @@ function tplBenzinDaily(role){
   <div class="card">
     <div class="section-title"><h2>Бензин — бугунги ҳисобот</h2></div>
     <div class="row">
-      <div class="field"><label>Сана</label><input type="date" id="bz_date" value="${todayISO()}" oninput="updateEntryDateWarning('benzin')"></div>
+      <div class="field"><label>Сана</label><input type="date" id="bz_date" value="${todayISO()}" oninput="updateEntryDateWarning('benzin');bzAutoRender()"></div>
       <div class="field"><label>Оператор</label><input type="text" value="${esc(state.profile.full_name)}" disabled></div>
     </div>
     <div id="bz_dateWarn"></div>
@@ -4778,14 +4819,14 @@ function tplBenzinDaily(role){
   <div class="card entry-summary-sticky">
     <div class="tile-row" id="bzPreviewTiles"></div>
   </div>
-  <div class="card">
+  ${isMegaAuto() ? `<div class="card" id="bzAutoCard"></div>` : `<div class="card">
     <h2>Калонкалар — ҳозирги кўрсаткич (литр)</h2>
     <p class="hint">Олдинги кўрсаткич қавс ичида.</p>
     <div class="row" id="bzDispenserFields">
       ${activeDispensers.map(d=>`<div class="field"><label>${esc(d.name)} — ${esc(fuelTypeName(d.fuel_type_id))} (олдинги: ${fmt(dispenserBaseline(d.id))})</label>
         <input type="number" step="0.01" id="bz_disp_${d.id}" data-fuel="${d.fuel_type_id}" placeholder="ҳозирги кўрсаткич"></div>`).join('')}
     </div>
-  </div>
+  </div>`}
   <div class="card">
     <h2>Тўлов турлари (сўм)</h2>
     <div class="row">
@@ -4853,6 +4894,7 @@ function tplBenzinDaily(role){
 function tplBenzinReports(){
   const stock = benzinStockSummary();
   return `
+  ${isMegaAuto() ? `<div class="card" id="bzAutoDays"><p class="hint">Юкланмоқда…</p></div>` : ''}
   <div class="card">
     <div class="section-title"><h2>Захира нусха (Excel)</h2></div>
     <p class="hint">Бензин станциясига тегишли ҳамма маълумот (кунлик ҳисоботлар, қабул қилишлар, ойлик хулоса) алоҳида файлга тушади.</p>
@@ -5294,9 +5336,46 @@ function afterRenderBenzinDaily(){
   benzinPending = { sales: [] };
   renderBenzinSalesGrid();
   document.querySelectorAll('#bzDispenserFields input').forEach(inp=>inp.addEventListener('input', recalcBenzinPreview));
+  if(isMegaAuto()){ bzAutoRender(); loadPumpDaily().then(()=>{ if(activeTab==='bz_daily') bzAutoRender(); }); }
   recalcBenzinPreview();
 }
+// Мега: танланган кун учун колонка тизимидан келган сотув (кўрсаткич киритилмайди).
+function bzAutoRender(){
+  const box = document.getElementById('bzAutoCard'); if(!box) return;
+  const date = (document.getElementById('bz_date')||{}).value || todayISO();
+  const pd = pumpDayByFuel(date);
+  const rows = Object.keys(pd.byFuel).map(id=>`<div class="review-row"><span class="k">${esc(fuelTypeName(id))}</span><span><b>${fmt(pd.byFuel[id].l)} л</b> · ${fmt(pd.byFuel[id].s)} сўм</span></div>`).join('');
+  const isToday = date===todayISO();
+  box.innerHTML = `<div class="section-title"><h2>Колонка тизимидан (автоматик)</h2></div>
+    <p class="hint">Калонка кўрсаткичларини киритиш керак эмас — сотув Мега компьютеридан ўзи келади.</p>
+    ${rows || `<p class="hint" style="color:#D9534F">Бу сана учун колонка тизимидан сотув топилмади.</p>`}
+    ${pd.unmapped.length ? `<div class="review-warn">⚠ Ёқилғи тури топилмади: ${esc([...new Set(pd.unmapped)].join(', '))}. Созламаларда шу номли ёқилғи турини қўшинг.</div>`:''}
+    ${isToday ? `<div class="review-warn" style="margin-top:8px">ℹ Бугунги кун ҳали тугамаган. «Нақд» шу пайтдаги сотувдан ҳисобланади — ҳисоботни кун охирида юборинг.</div>`:''}`;
+  recalcBenzinPreview();
+}
+function bzAutoDaysRender(){
+  const box = document.getElementById('bzAutoDays'); if(!box) return;
+  const today = todayISO();
+  const days = [...new Set((state.pumpDaily||[]).map(r=>String(r.day).slice(0,10)))].sort().reverse().slice(0,14);
+  if(!days.includes(today)) days.unshift(today);
+  const t = pumpDayByFuel(today);
+  const tiles = Object.keys(t.byFuel).map(id=>`<div class="tile"><div class="label">${esc(fuelTypeName(id))}</div><div class="value">${fmt(t.byFuel[id].l)} л</div></div>`).join('');
+  const calc = benzinComputeAll();
+  const rows = days.map(d=>{
+    const pd = pumpDayByFuel(d);
+    const e = state.benzinEntries.find(x=>x.date===d);
+    const st = e ? '<span class="pill good">✓ киритилган</span>' : (d===today ? '<span class="pill">кун давом этмоқда</span>' : '<span class="pill bad">ҳисобот йўқ</span>');
+    const nq = e ? fmt(e.naqd) : '—';
+    return `<tr style="cursor:pointer" onclick="document.getElementById('bz_rep_date').value='${d}';renderBenzinReportDetail()"><td>${d.slice(5)}</td><td>${fmt(pd.totalL)}</td><td><b>${fmt(pd.totalS)}</b></td><td>${st}</td><td>${nq}</td></tr>`;
+  }).join('');
+  box.innerHTML = `<div class="section-title"><h2>Кунлик сотув — колонка тизимидан (автоматик)</h2></div>
+    <p class="hint">Бугун, ҳозирга қадар. Рақамлар Мега компьютеридан ҳар 5 дақиқада янгиланади.</p>
+    <div class="tile-row"><div class="tile"><div class="label">Бугунги сотув</div><div class="value">${fmt(t.totalS)}</div></div>${tiles}</div>
+    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Сана</th><th>Литр</th><th>Сотув суммаси</th><th>Ҳисобот</th><th>Нақд</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">Қаторни босинг — шу кунги батафсил ҳисобот пастда очилади. «Ҳисобот йўқ» — оператор UZCARD/HUMO/компания сотувларини ҳали киритмаган.</p>`;
+}
 function afterRenderBenzinReports(){
+  if(isMegaAuto()){ bzAutoDaysRender(); loadPumpDaily().then(()=>{ if(activeTab==='bz_reports') bzAutoDaysRender(); }); }
   const plMonth = document.getElementById('bpl_month');
   if(plMonth){ renderBenzinPL(); plMonth.addEventListener('change', renderBenzinPL); }
   renderBarChart('bzChartMonthly', benzinMonthlySeries(), {unit:' сўм'});
@@ -5459,6 +5538,18 @@ function recalcBenzinPreview(){
   const date = document.getElementById('bz_date').value || todayISO();
   const soldByFuel = {};
   let ok = true;
+  if(isMegaAuto()){
+    const pd = pumpDayByFuel(date);
+    const salesSum0 = benzinPending.sales.reduce((s,x)=>s+x.sum,0);
+    const uz = parseFloat(document.getElementById('bz_uzkard').value)||0;
+    const xu = parseFloat(document.getElementById('bz_xumo').value)||0;
+    const hEl = document.getElementById('bz_harajat');
+    const hj = hEl ? (parseFloat(hEl.value)||0) : 0;
+    const nq = pd.totalS - uz - xu - salesSum0 - hj;
+    box.innerHTML = `<div class="tile"><div class="label">Сотув суммаси</div><div class="value">${fmt(pd.totalS)}</div></div>
+      <div class="tile"><div class="label">Нақд (автоматик)</div><div class="value ${nq<0?'bad':'good'}">${fmt(nq)}</div></div>`;
+    return;
+  }
   state.dispensers.filter(d=>d.active).forEach(d=>{
     const el = document.getElementById('bz_disp_'+d.id);
     if(!el) return;
@@ -5548,6 +5639,15 @@ function collectBenzinForm(){
   if(entryExistsForDate(date, 'benzin')){ toast("Бу санага ҳисобот аллақачон киритилган — бошқа сана танланг ёки CEO'га мурожаат қилинг"); return null; }
   const readings = {};
   let ok = true;
+  let soldByFuel = {}, revenue = 0;
+  if(isMegaAuto()){
+    const pd = pumpDayByFuel(date);
+    if(!pd.totalL){ toast("Бу сана учун колонка тизимидан сотув топилмади"); return null; }
+    if(pd.unmapped.length){ toast("Ёқилғи тури топилмади: "+[...new Set(pd.unmapped)].join(', ')+" — Созламаларда қўшинг"); return null; }
+    readings._auto = true;
+    Object.keys(pd.byFuel).forEach(id=>{ soldByFuel[id] = pd.byFuel[id].l; });
+    revenue = pd.totalS;
+  } else {
   state.dispensers.filter(d=>d.active).forEach(d=>{
     const el = document.getElementById('bz_disp_'+d.id);
     const v = parseFloat(el.value);
@@ -5556,12 +5656,12 @@ function collectBenzinForm(){
   });
   if(!ok){ toast("Барча калонка кўрсаткичларини киритинг"); return null; }
 
-  let soldByFuel = {}, revenue = 0;
   state.dispensers.filter(d=>d.active).forEach(d=>{
     const sold = readings[d.id] - dispenserBaseline(d.id);
     if(d.fuel_type_id) soldByFuel[d.fuel_type_id] = (soldByFuel[d.fuel_type_id]||0) + sold;
   });
   Object.keys(soldByFuel).forEach(ftId=>{ revenue += soldByFuel[ftId]*fuelPriceFor(ftId, date); });
+  }
 
   const uzkard = parseFloat(document.getElementById('bz_uzkard').value)||0;
   const xumo = parseFloat(document.getElementById('bz_xumo').value)||0;
@@ -5580,7 +5680,7 @@ function openBenzinReview(){
   const f = collectBenzinForm();
   if(!f) return;
 
-  const dispRows = state.dispensers.filter(d=>d.active).map(d=>{
+  const dispRows = f.readings._auto ? `<div class="review-row"><span class="k">Колонка тизими</span><span>автоматик</span></div>` : state.dispensers.filter(d=>d.active).map(d=>{
     const before = dispenserBaseline(d.id), after = f.readings[d.id];
     return `<div class="review-row"><span class="k">${esc(d.name)} (${esc(fuelTypeName(d.fuel_type_id))})</span><span>${fmt(before)} → <b>${fmt(after)}</b> (${fmt(after-before)} л)</span></div>`;
   }).join('');
