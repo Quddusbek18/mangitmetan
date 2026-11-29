@@ -1876,9 +1876,13 @@ function tabsForRole(role, station, branch){
     return [['entry','📝 Кунлик ҳисобот'],['fills','⛽ Компанияга қуйиш'],['overview','🏠 Умумий'],['reports','📊 Ҳисоботлар'],['davlat','🏛 Давлат ҳисоботи'],['gap','💰 Фарқ фонди'],['companies','🏢 Компаниялар'],['expenses','💸 Харажатлар'],['salaries','👥 Ойликлар'],['settings','⚙️ Созламалар']];
   }
   if(station === 'benzin'){
-    if(role === 'operator') return [['bz_daily','📝 Кунлик ишлар'],['bz_expenses','💸 Харажатлар']];
-    if(role === 'direktor') return [['bz_daily','📦 Қабул қилиш'],['bz_reports','📊 Ҳисоботлар'],['bz_expenses','💸 Харажатлар'],['bz_salaries','👥 Ойликлар']];
-    return [['bz_daily','📝 Кунлик ишлар'],['bz_reports','📊 Ҳисоботлар'],['bz_expenses','💸 Харажатлар'],['bz_salaries','👥 Ойликлар'],['bz_settings','⚙️ Созламалар']];
+    let arr;
+    if(role === 'operator') arr = [['bz_daily','📝 Кунлик ишлар'],['bz_expenses','💸 Харажатлар']];
+    else if(role === 'direktor') arr = [['bz_daily','📦 Қабул қилиш'],['bz_reports','📊 Ҳисоботлар'],['bz_expenses','💸 Харажатлар'],['bz_salaries','👥 Ойликлар']];
+    else arr = [['bz_daily','📝 Кунлик ишлар'],['bz_reports','📊 Ҳисоботлар'],['bz_expenses','💸 Харажатлар'],['bz_salaries','👥 Ойликлар'],['bz_settings','⚙️ Созламалар']];
+    // Мега: колонка тизимидан автоматик келадиган соатбай сотув
+    if(branchesOn() && branch==='mega' && role!=='operator') arr.splice(1,0,['bz_hourly','⏱ Соатбай сотув']);
+    return arr;
   }
   if(station === 'propan'){
     // Пропан — фақат Мега филиалида; ҳозирча бўш бўлим (функциялар кейин батафсил)
@@ -1895,7 +1899,7 @@ function tabsForRole(role, station, branch){
 function tabGroup(id){
   if(id==='entry' || id==='fills' || id==='bz_daily' || id==='petty' || id==='pr_home') return 'work';
   if(id==='overview' || id==='dashboard' || id==='finance' || id==='projects') return 'overview';
-  if(id==='reports' || id==='davlat' || id==='gap' || id==='bz_reports') return 'reports';
+  if(id==='reports' || id==='davlat' || id==='gap' || id==='bz_reports' || id==='bz_hourly') return 'reports';
   if(id==='companies' || id==='expenses' || id==='salaries' || id==='bz_expenses' || id==='bz_salaries') return 'manage';
   if(id==='settings' || id==='bz_settings') return 'system';
   return 'other';
@@ -1911,6 +1915,7 @@ const TAB_ICONS = {
   overview: '<path d="M3 9l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/>',
   dashboard: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
   reports: '<path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/>',
+  bz_hourly: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
   bz_reports: '<path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/>',
   davlat: '<path d="M3 21h18"/><path d="M4 10v11"/><path d="M20 10v11"/><path d="M5 6l7-4 7 4"/><path d="M3 10h18"/><path d="M8 14v3"/><path d="M12 14v3"/><path d="M16 14v3"/>',
   gap: '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h3v-4Z"/>',
@@ -2255,6 +2260,7 @@ function renderTab(){
   else if(activeTab==='settings') body.innerHTML = tplSettings();
   else if(activeTab==='salaries') body.innerHTML = tplSalaries(role);
   else if(activeTab==='bz_daily') body.innerHTML = tplBenzinDaily(role);
+  else if(activeTab==='bz_hourly') body.innerHTML = tplBzHourly();
   else if(activeTab==='bz_reports') body.innerHTML = tplBenzinReports();
   else if(activeTab==='bz_expenses') body.innerHTML = tplBenzinExpenses(role);
   else if(activeTab==='bz_salaries') body.innerHTML = tplSalaries(role, 'benzin');
@@ -2279,6 +2285,9 @@ function afterRenderTab(){
   if(activeTab==='bz_daily'){
     afterRenderBenzinDaily();
     updateEntryDateWarning('benzin');
+  }
+  if(activeTab==='bz_hourly'){
+    bzHourlyLoad();
   }
   if(activeTab==='bz_reports'){
     afterRenderBenzinReports();
@@ -5832,6 +5841,114 @@ function bzBarHtml(b){
   const loss = b.net<0 ? `<div class="bad-text" style="font-weight:700;margin-top:4px">Зарар: ${fmt(Math.round(-b.net))} сўм/л</div>` : '';
   return `<div class="stack">${bar}</div><div class="lgs">${lg}</div>${loss}`;
 }
+// ============================================================
+// МЕГА: СОАТБАЙ СОТУВ — колонка тизимидан (FCMC) автоматик келган маълумот
+// Манба: pump_sales (007_pump_ingest.sql), Мега компьютеридаги агент ҳар 5 дақиқада юборади.
+// ============================================================
+let bzHourDate = null, bzHourTimer = null;
+const BZH_COLORS = {AI92:'#2563EB', AI95:'#10B981', AI100:'#7C3AED', AI80:'#0EA5E9', DIZEL:'#E08A1E'};
+const bzhColor = p => BZH_COLORS[String(p||'').toUpperCase()] || '#64748B';
+const bzhLit = n => (Math.round(Number(n||0)*10)/10).toLocaleString('en-US').replace(/,/g,' ');
+function localISO(d){ const p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+function bzhAddDays(iso, k){ const d = new Date(iso+'T12:00:00'); d.setDate(d.getDate()+k); return localISO(d); }
+function tplBzHourly(){
+  if(!bzHourDate) bzHourDate = localISO(new Date());
+  return `
+  <h2>⏱ Соатбай сотув</h2>
+  <p class="hint">Мега колонкаси тизимидан автоматик келади — қўлда киритиш шарт эмас.</p>
+  <div class="card" style="padding:12px">
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+      <button class="btn secondary small" onclick="bzHourShift(-1)">‹</button>
+      <input type="date" id="bzh_date" value="${bzHourDate}" onchange="bzHourSet(this.value)" style="flex:1;text-align:center">
+      <button class="btn secondary small" onclick="bzHourShift(1)">›</button>
+    </div>
+  </div>
+  <div id="bzhBody"><p class="hint">Юкланмоқда…</p></div>`;
+}
+function bzHourShift(k){ bzHourDate = bzhAddDays(bzHourDate, k); const el=document.getElementById('bzh_date'); if(el) el.value=bzHourDate; bzHourlyLoad(); }
+function bzHourSet(v){ if(!v) return; bzHourDate = v; bzHourlyLoad(); }
+async function bzHourlyLoad(silent){
+  clearTimeout(bzHourTimer);
+  const box = document.getElementById('bzhBody'); if(!box) return;
+  if(!silent) box.innerHTML = '<p class="hint">Юкланмоқда…</p>';
+  const day = bzHourDate || localISO(new Date());
+  const [rs, ag] = await Promise.all([
+    sb.from('pump_sales').select('src_sn,nozzle,product,liters,amount,price,sold_at,total_vol').eq('branch','mega')
+      .gte('sold_at', day+'T00:00:00').lt('sold_at', bzhAddDays(day,1)+'T00:00:00').order('sold_at').limit(5000),
+    sb.from('pump_agent_state').select('*').eq('branch','mega').maybeSingle()
+  ]);
+  if(!document.getElementById('bzhBody')) return;
+  if(rs.error){
+    document.getElementById('bzhBody').innerHTML = `<div class="card"><p class="hint">Маълумот юкланмади: ${esc(rs.error.message||'')}. Агар жадвал йўқ бўлса, 007_pump_ingest.sql ишга туширилганини текширинг.</p></div>`;
+    return;
+  }
+  bzHourlyRender(rs.data||[], ag && ag.data);
+  if(day === localISO(new Date())) bzHourTimer = setTimeout(()=>{ if(activeTab==='bz_hourly') bzHourlyLoad(true); }, 60000);
+}
+function bzhStatusHtml(agent){
+  if(!agent) return `<div class="card" style="border-left:5px solid #D9534F"><b>Мега компьютери ҳали уланмаган.</b><p class="hint" style="margin:4px 0 0">Агент ўрнатилгач маълумот шу ерда пайдо бўлади.</p></div>`;
+  const mins = Math.max(0, Math.round((Date.now() - new Date(agent.last_seen).getTime())/60000));
+  const ok = mins <= 15;
+  const ago = mins < 60 ? mins+' дақиқа' : Math.floor(mins/60)+' соат '+(mins%60)+' дақиқа';
+  return `<div class="card" style="border-left:5px solid ${ok?'#10B981':'#D9534F'};padding:10px 14px">
+    <b>${ok?'🟢 Уланган':'🔴 Алоқа узилган'}</b>
+    <span class="hint" style="margin-left:6px">охирги янгиланиш ${ago} олдин${agent.last_dump_at ? ' · тизим нусхаси '+esc(String(agent.last_dump_at).slice(11,16)) : ''}</span>
+    ${ok?'':'<p class="hint" style="margin:4px 0 0">Мега компьютери ўчиқ ёки интернет йўқ бўлиши мумкин. Ёнганда маълумот ўзи тўлдирилади.</p>'}
+  </div>`;
+}
+function bzHourlyRender(rows, agent){
+  const box = document.getElementById('bzhBody'); if(!box) return;
+  const prods = [...new Set(rows.map(r=>r.product||'—'))].sort();
+  const byH = {}; let totL=0, totS=0;
+  rows.forEach(r=>{
+    const h = parseInt(String(r.sold_at).slice(11,13),10), pr = r.product||'—';
+    const o = byH[h] = byH[h] || {l:{}, s:0, n:0, tl:0};
+    o.l[pr] = (o.l[pr]||0) + Number(r.liters); o.s += Number(r.amount); o.n++; o.tl += Number(r.liters);
+    totL += Number(r.liters); totS += Number(r.amount);
+  });
+  const hrs = Object.keys(byH).map(Number);
+  let html = bzhStatusHtml(agent);
+  if(!rows.length){
+    box.innerHTML = html + `<div class="card"><p class="hint" style="margin:0">Бу кунга сотув маълумоти йўқ.</p></div>`;
+    return;
+  }
+  const h0 = Math.min(...hrs), h1 = Math.max(...hrs);
+  const maxL = Math.max(...hrs.map(h=>byH[h].tl), 1);
+  const perProd = prods.map(p=>({p, l: rows.filter(r=>(r.product||'—')===p).reduce((a,r)=>a+Number(r.liters),0), s: rows.filter(r=>(r.product||'—')===p).reduce((a,r)=>a+Number(r.amount),0)}));
+  html += `<div class="card">
+    <div style="display:flex;gap:16px;flex-wrap:wrap">
+      <div><div class="hint">Жами литр</div><div style="font-size:22px;font-weight:700">${bzhLit(totL)}</div></div>
+      <div><div class="hint">Жами сумма</div><div style="font-size:22px;font-weight:700">${fmt(totS)}</div></div>
+      <div><div class="hint">Қуйишлар</div><div style="font-size:22px;font-weight:700">${rows.length}</div></div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+      ${perProd.map(x=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><i style="width:10px;height:10px;border-radius:3px;background:${bzhColor(x.p)}"></i><b>${esc(x.p)}</b> ${bzhLit(x.l)} л · ${fmt(x.s)}</span>`).join('')}
+    </div>
+  </div>`;
+  let bars = '';
+  for(let h=h0; h<=h1; h++){
+    const o = byH[h];
+    const seg = o ? prods.filter(p=>o.l[p]).map(p=>`<span style="display:block;height:100%;width:${(o.l[p]/maxL*100).toFixed(2)}%;background:${bzhColor(p)}"></span>`).join('') : '';
+    bars += `<div style="display:grid;grid-template-columns:46px 1fr 62px;gap:8px;align-items:center;margin:5px 0">
+      <span style="font-size:13px;color:var(--text-2)">${String(h).padStart(2,'0')}:00</span>
+      <div style="display:flex;height:18px;border-radius:6px;overflow:hidden;background:var(--navy-wash)">${seg}</div>
+      <span style="font-size:13px;text-align:right"><b>${o?bzhLit(o.tl):'0'}</b> л</span>
+    </div>`;
+  }
+  html += `<div class="card"><h3 style="margin-top:0">Соатлар бўйича (литр)</h3>${bars}</div>`;
+  html += `<div class="card"><h3 style="margin-top:0">Соатлар бўйича (сумма)</h3>
+    <div class="table-wrap"><table><thead><tr><th>Соат</th><th style="text-align:right">Қуйиш</th><th style="text-align:right">Литр</th><th style="text-align:right">Сумма</th></tr></thead><tbody>
+    ${hrs.sort((a,b)=>a-b).map(h=>`<tr><td>${String(h).padStart(2,'0')}:00</td><td style="text-align:right">${byH[h].n}</td><td style="text-align:right">${bzhLit(byH[h].tl)}</td><td style="text-align:right">${fmt(byH[h].s)}</td></tr>`).join('')}
+    <tr style="font-weight:700"><td>Жами</td><td style="text-align:right">${rows.length}</td><td style="text-align:right">${bzhLit(totL)}</td><td style="text-align:right">${fmt(totS)}</td></tr>
+    </tbody></table></div></div>`;
+  const last = rows.slice(-12).reverse();
+  html += `<div class="card"><h3 style="margin-top:0">Охирги қуйишлар</h3>
+    <div class="table-wrap"><table><thead><tr><th>Вақт</th><th>Ёқилғи</th><th style="text-align:right">Литр</th><th style="text-align:right">Сумма</th></tr></thead><tbody>
+    ${last.map(r=>`<tr><td>${esc(String(r.sold_at).slice(11,16))}</td><td style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${bzhColor(r.product)};margin-right:4px"></i>${esc(r.product||'')} <span class="hint">№${r.nozzle}</span></td><td style="text-align:right">${bzhLit(r.liters)}</td><td style="text-align:right;white-space:nowrap">${fmt(r.amount)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  box.innerHTML = html;
+}
+
 function bzBatchesPanelHtml(){
   const role = state.profile.role, today = todayISO();
   const st = bzBatchState();
