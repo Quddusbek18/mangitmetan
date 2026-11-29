@@ -518,7 +518,21 @@ function applyBranchScope(){
   } else {
     state.deliveries = state.raw.deliveries; state.benzinCompanySales = state.raw.benzinCompanySales;
   }
+  injectVirtualBenzin();
 }
+// Мега: ҳисобот киритилмаган, лекин колонка тизимида сотув бор кунлар учун
+// "виртуал" кунлик ёзув (базага ёзилмайди) — ойлик ялпи фойда ва заҳира шу
+// кунларни ҳам ҳисобга олади. Оператор ҳисобот юборгач, ҳақиқий ёзув унинг ўрнини олади.
+function injectVirtualBenzin(){
+  state.benzinEntries = (state.benzinEntries||[]).filter(e=>!e.virtual);
+  if(!(branchesOn() && curBranch()==='mega')) return;
+  const have = new Set(state.benzinEntries.map(e=>e.date));
+  const days = [...new Set((state.pumpDaily||[]).map(r=>String(r.day).slice(0,10)))];
+  const virt = days.filter(d=>!have.has(d)).map(d=>({ id:'auto-'+d, date:d, readings:{_auto:true}, naqd:0, uzkard:0, xumo:0, operator_name:'Авто (колонка тизими)', virtual:true, branch:'mega' }));
+  if(!virt.length) return;
+  state.benzinEntries = state.benzinEntries.concat(virt).sort((a,b)=> a.date < b.date ? 1 : (a.date > b.date ? -1 : 0));
+}
+function realBenzinEntries(){ return (state.benzinEntries||[]).filter(e=>!e.virtual); }
 
 // ---- "Жой"лар: Мангит Метан / Йўлдош Ибрагим / Мега тармоқ (метан, бензин, пропан) ----
 function domainKey(station, branch){
@@ -2778,7 +2792,7 @@ function removeDeliveryEntry(companyId){
 // олдини олиш учун — базада ҳам "date unique" чекланиши бор, бу фақат
 // операторга ОЛДИНДАН, тушунарли хабар билан огоҳлантириш учун).
 function entryExistsForDate(date, station){
-  if(station==='benzin') return state.benzinEntries.some(e=>e.date===date);
+  if(station==='benzin') return realBenzinEntries().some(e=>e.date===date);
   return state.entries.some(e=>e.date===date);
 }
 // Сана майдони ўзгарганда — шу кунга ҳисобот борми, йўқми, операторга
@@ -4446,6 +4460,7 @@ async function loadPumpDaily(){
     if(!error && data) state.pumpDaily = data;
   }catch(e){}
   if(!state.pumpDaily) state.pumpDaily = [];
+  injectVirtualBenzin();
 }
 function pumpNorm(s){
   const m = {'А':'A','И':'I','Д':'D','З':'Z','Е':'E','Л':'L','Т':'T','О':'O','П':'P','Р':'R','С':'S','Н':'N','К':'K','М':'M','В':'V','Х':'X'};
@@ -4937,7 +4952,7 @@ function tplBenzinReports(){
   <div class="card">
     <h2>Сўнгги кунлик ҳисоботлар</h2>
     <div class="table-wrap"><table><thead><tr><th>Сана</th><th>Оператор</th><th>Сумма</th><th>Нақд</th></tr></thead>
-      <tbody>${state.benzinEntries.slice(0,20).map(e=>
+      <tbody>${realBenzinEntries().slice(0,20).map(e=>
         `<tr style="cursor:pointer" onclick="document.getElementById('bz_rep_date').value='${e.date}';renderBenzinReportDetail()"><td>${e.date}</td><td>${esc(e.operator_name)}</td><td>${fmt(e.naqd + Number(e.uzkard||0) + Number(e.xumo||0))}</td><td>${fmt(e.naqd)}</td></tr>`
       ).join('') || `<tr><td colspan="4" class="empty">Ҳали киритилмаган</td></tr>`}</tbody></table>
     </div>
@@ -4955,7 +4970,7 @@ function renderBenzinReportDetail(){
   const box = document.getElementById('bzRepDetail');
   if(!box) return;
   if(!date){ box.innerHTML=''; return; }
-  const e = state.benzinEntries.find(x=>x.date===date);
+  const e = realBenzinEntries().find(x=>x.date===date);
   if(!e){ box.innerHTML = `<p class="detail-box">Бу санада ҳисобот топилмади.</p>`; return; }
   const calc = benzinComputeAll()[e.id] || { soldByFuel:{}, revenue:0 };
   const sales = state.benzinCompanySales.filter(s=>s.entry_id===e.id);
@@ -5363,7 +5378,7 @@ function bzAutoDaysRender(){
   const calc = benzinComputeAll();
   const rows = days.map(d=>{
     const pd = pumpDayByFuel(d);
-    const e = state.benzinEntries.find(x=>x.date===d);
+    const e = realBenzinEntries().find(x=>x.date===d);
     const st = e ? '<span class="pill good">✓ киритилган</span>' : (d===today ? '<span class="pill">кун давом этмоқда</span>' : '<span class="pill bad">ҳисобот йўқ</span>');
     const nq = e ? fmt(e.naqd) : '—';
     return `<tr style="cursor:pointer" onclick="document.getElementById('bz_rep_date').value='${d}';renderBenzinReportDetail()"><td>${d.slice(5)}</td><td>${fmt(pd.totalL)}</td><td><b>${fmt(pd.totalS)}</b></td><td>${st}</td><td>${nq}</td></tr>`;
@@ -6306,7 +6321,7 @@ async function addDispenser(){
   if(seed !== null && !isNaN(seed)){
     const y = new Date(); y.setDate(y.getDate()-1);
     const yesterday = y.toISOString().slice(0,10);
-    const existing = state.benzinEntries.find(e=>e.date===yesterday);
+    const existing = realBenzinEntries().find(e=>e.date===yesterday);
     if(existing){
       const readings = Object.assign({}, existing.readings||{}, { [newDisp.id]: seed });
       const { error: e2 } = await sb.from('benzin_entries').update({ readings }).eq('id', existing.id);
@@ -6548,7 +6563,7 @@ function exportBenzinExcel(){
     XLSX.utils.book_append_sheet(wb, ws, name.slice(0,31));
   };
 
-  addSheet('Benzin kunlik', withTotalRow(state.benzinEntries.map(e=>({
+  addSheet('Benzin kunlik', withTotalRow(realBenzinEntries().map(e=>({
     'Сана':e.date, 'Оператор':e.operator_name, 'Нақд (сўм)':e.naqd, 'UZCARD (сўм)':e.uzkard, 'HUMO (сўм)':e.xumo,
     'Кечаги изоҳ':e.kechagi_note, 'Изоҳ':e.izoh, 'Калонка кўрсаткичлари':JSON.stringify(e.readings)
   })), 'Оператор', ['Нақд (сўм)','UZCARD (сўм)','HUMO (сўм)']));
