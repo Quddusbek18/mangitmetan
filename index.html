@@ -2317,6 +2317,7 @@ function afterRenderTab(){
   }
   if(activeTab==='bz_reports'){
     afterRenderBenzinReports();
+    bzChecksLoad();
   }
   if(activeTab==='dashboard'){
     afterRenderDashboard();
@@ -4531,6 +4532,52 @@ function benzinComputeAll(){
   });
   return result;
 }
+
+// ---- Заҳира назорати: манфий қолдиқ огоҳлантириши ва "Қолдиқни текшириш" (қоғоздаги/ўлчанган қолдиқ билан солиштириш) ----
+function bzNegStockWarn(){
+  let neg = [];
+  try{ neg = benzinStockSummary().filter(s=>s.balance < -50); }catch(e){}
+  if(!neg.length) return '';
+  return `<div class="card" style="border:1px solid #dc2626;background:rgba(220,38,38,.08);margin-top:8px"><b class="bad-text">⚠ Қолдиқ манфий: ${neg.map(s=>esc(s.fuelType.name)+' '+fmt(Math.round(s.balance))+' л').join(', ')}</b>
+    <p class="hint" style="margin:6px 0 0">Бундай бўлиши мумкин эмас — демак бир ёки бир нечта қабул (келган ёқилғи) киритилмаган. Таннарх шунгача нотўғри чиқади. Қабулни киритинг ёки "Текшириш" орқали қолдиқни солиштиринг.</p></div>`;
+}
+function bzStockAt(ftId, date){
+  const calc = benzinComputeAll();
+  let sold = 0;
+  (state.benzinEntries||[]).forEach(e=>{ if(e.date<=date && calc[e.id] && calc[e.id].soldByFuel[ftId]) sold += calc[e.id].soldByFuel[ftId]; });
+  let rec = 0;
+  (state.benzinDeliveries||[]).forEach(d=>{ if(d.fuel_type_id===ftId && d.date<=date) rec += Number(d.liters)||0; });
+  return { rec, sold, book: rec - sold };
+}
+async function bzStockCheck(ftId){
+  if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
+  const name = fuelTypeName(ftId);
+  const date = prompt(name+' — қайси сана охиридаги қолдиқни текширмоқчисиз? (ЙИЛ-ОЙ-КУН)', todayISO());
+  if(!date) return;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){ toast("Сана нотўғри"); return; }
+  const v = prompt(name+' — ҳақиқий қолдиқ (литр). Қоғоздаги ёки идишда ўлчанган:', '');
+  if(v===null || v==='') return;
+  const measured = parseFloat(String(v).replace(/\s/g,'').replace(',','.'));
+  if(isNaN(measured)){ toast("Рақам киритинг"); return; }
+  const st = bzStockAt(ftId, date), diff = measured - st.book;
+  if(!askConfirm('Қолдиқни текшириш', [['Жой', placeName('benzin')], ['Ёқилғи', name], ['Сана', date], ['Ҳисобий қолдиқ', fmt(Math.round(st.book))+' л'], ['Ҳақиқий қолдиқ', fmt(Math.round(measured))+' л'], ['Фарқ', (diff>0?'+':'')+fmt(Math.round(diff))+' л']],
+      Math.abs(diff)>50 ? 'Фарқ катта: қабул киритилмаган ёки сотув икки марта ҳисобланган бўлиши мумкин. Сақлайсизми?' : null)) return;
+  const note = Math.abs(diff)>50 ? (prompt('Фарқ сабаби (ихтиёрий):','')||null) : null;
+  const { error } = await sb.from('benzin_stock_checks').insert({
+    ...branchField(), check_date: date, fuel_type_id: ftId, measured_liters: measured, book_liters: Math.round(st.book*100)/100,
+    diff: Math.round(diff*100)/100, note, created_by_name: state.profile.full_name });
+  if(error){ toast("Хатолик: "+error.message+" (010_stock_checks.sql ишга туширилганми?)"); return; }
+  toast("Текширув сақланди ✓"); bzChecksLoad();
+}
+async function bzChecksLoad(){
+  const w = document.getElementById('bzChecksWrap'); if(!w) return;
+  let q = sb.from('benzin_stock_checks').select('*').order('check_date',{ascending:false}).order('id',{ascending:false}).limit(8);
+  if(branchesOn()) q = q.eq('branch', curBranch());
+  const { data, error } = await q;
+  const w2 = document.getElementById('bzChecksWrap'); if(!w2) return;
+  if(error || !data || !data.length){ w2.innerHTML = '<p class="hint" style="margin-top:8px">Текширувлар ҳали йўқ. Ҳафтада бир марта қоғоздаги қолдиқни "Текшириш" орқали киритиб туринг — фарқ дарҳол кўринади.</p>'; return; }
+  w2.innerHTML = `<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Сана</th><th>Ёқилғи</th><th>Ҳисобий</th><th>Ҳақиқий</th><th>Фарқ</th></tr></thead><tbody>${data.map(r=>`<tr><td>${esc(String(r.check_date).slice(0,10))}</td><td>${esc(fuelTypeName(r.fuel_type_id))}</td><td>${fmt(Math.round(r.book_liters))}</td><td>${fmt(Math.round(r.measured_liters))}</td><td class="${Math.abs(r.diff)>50?'bad-text':'good-text'}"><b>${r.diff>0?'+':''}${fmt(Math.round(r.diff))}</b>${r.note?' · '+esc(r.note):''}</td></tr>`).join('')}</tbody></table></div>`;
+}
 function benzinStockSummary(){
   const calc = benzinComputeAll();
   const soldTotals = {}; // fuelTypeId -> jami sotilgan litr
@@ -4961,9 +5008,11 @@ function tplBenzinReports(){
   <div class="card">
     <div class="section-title"><h2>Заҳира (бухгалтерия ҳисоби)</h2></div>
     <p class="hint">⚠ Бу ҳақиқий тankни ўлчайдиган асбобдан эмас — фақат "келган − сотилган" ҳисоби. Назорат учун фойдаланинг, лекин 100% аниқ деб қабул қилманг.</p>
-    <div class="table-wrap"><table><thead><tr><th>Ёқилғи</th><th>Жами келган</th><th>Жами сотилган</th><th>Ҳисобий қолдиқ</th></tr></thead>
-      <tbody>${stock.map(s=>`<tr><td>${esc(s.fuelType.name)}</td><td>${fmt(s.delivered)}</td><td>${fmt(s.sold)}</td><td><b>${fmt(s.balance)}</b></td></tr>`).join('') || `<tr><td colspan="4" class="empty">Маълумот йўқ</td></tr>`}</tbody></table>
+    <div class="table-wrap"><table><thead><tr><th>Ёқилғи</th><th>Жами келган</th><th>Жами сотилган</th><th>Ҳисобий қолдиқ</th><th></th></tr></thead>
+      <tbody>${stock.map(s=>`<tr${s.balance<-50?' style="background:rgba(220,38,38,.10)"':''}><td>${esc(s.fuelType.name)}</td><td>${fmt(s.delivered)}</td><td>${fmt(s.sold)}</td><td><b class="${s.balance<-50?'bad-text':''}">${fmt(Math.round(s.balance))}</b></td><td>${(s.delivered||s.sold)?`<button class="link-btn" onclick="bzStockCheck('${s.fuelType.id}')">Текшириш</button>`:''}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">Маълумот йўқ</td></tr>`}</tbody></table>
     </div>
+    ${bzNegStockWarn()}
+    <div id="bzChecksWrap"></div>
   </div>
   <div class="card">
     <h2>Сўнгги кунлик ҳисоботлар</h2>
@@ -6222,7 +6271,7 @@ function bzBatchesPanelHtml(){
   if(!cards && !done) return '';
   const base = bzRecoBaseline(), cfg = bzRecoCfg();
   const goal = cfg.net!=null ? cfg.net : (base ? Math.round(base.netPerL) : 0);
-  return `<div class="card bz-batches">
+  return `${bzNegStockWarn()}<div class="card bz-batches">
     <div class="section-title"><h2>Партиялар ва нарх</h2></div>
     <p class="hint">Тугаган партия рўйхатдан ўзи тушади. Нархни ўзингиз танлаб қўясиз.</p>
     ${cards || '<div class="empty">Фаол партия йўқ</div>'}
