@@ -1900,6 +1900,7 @@ function tabsForRole(role, station, branch){
     // Мега: колонка тизимидан автоматик келадиган соатбай сотув
     if(branchesOn() && branch==='mega' && role!=='operator') arr.splice(1,0,['bz_hourly','⏱ Соатбай сотув']);
     if(branchesOn() && branch==='mega') arr.splice(1,0,['bz_fills','⛽ Компанияга қуйиш']);
+    if(branchesOn() && branch==='mega') arr.splice(1,0,['bz_shift','🕐 Смена']);
     return arr;
   }
   if(station === 'propan'){
@@ -1915,7 +1916,7 @@ function tabsForRole(role, station, branch){
 // Табларни мантиқий гуруҳларга ажратиш — навигацияда гуруҳлар орасига
 // нозик ажратувчи чизиқ қўйилади (оддий бир қатор рўйхат эмас).
 function tabGroup(id){
-  if(id==='entry' || id==='fills' || id==='bz_daily' || id==='bz_fills' || id==='petty' || id==='pr_home') return 'work';
+  if(id==='entry' || id==='fills' || id==='bz_daily' || id==='bz_fills' || id==='bz_shift' || id==='petty' || id==='pr_home') return 'work';
   if(id==='overview' || id==='dashboard' || id==='finance' || id==='projects') return 'overview';
   if(id==='reports' || id==='davlat' || id==='gap' || id==='bz_reports' || id==='bz_hourly' || id==='bz_batches') return 'reports';
   if(id==='companies' || id==='expenses' || id==='salaries' || id==='bz_expenses' || id==='bz_salaries') return 'manage';
@@ -1935,6 +1936,7 @@ const TAB_ICONS = {
   reports: '<path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/>',
   bz_batches: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
   bz_fills: '<path d="M3 22V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v18"/><path d="M14 10h3a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-3-3"/><path d="M6 8h5"/>',
+  bz_shift: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
   bz_hourly: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
   bz_reports: '<path d="M3 3v18h18"/><rect x="7" y="13" width="3" height="5"/><rect x="12" y="9" width="3" height="9"/><rect x="17" y="5" width="3" height="13"/>',
   davlat: '<path d="M3 21h18"/><path d="M4 10v11"/><path d="M20 10v11"/><path d="M5 6l7-4 7 4"/><path d="M3 10h18"/><path d="M8 14v3"/><path d="M12 14v3"/><path d="M16 14v3"/>',
@@ -2281,6 +2283,7 @@ function renderTab(){
   else if(activeTab==='salaries') body.innerHTML = tplSalaries(role);
   else if(activeTab==='bz_daily') body.innerHTML = tplBenzinDaily(role);
   else if(activeTab==='bz_hourly') body.innerHTML = tplBzHourly();
+  else if(activeTab==='bz_shift') body.innerHTML = tplBzShift();
   else if(activeTab==='bz_fills') body.innerHTML = tplBzFills();
   else if(activeTab==='bz_batches') body.innerHTML = `<div id="bzBatchesWrap">${bzBatchesPanelHtml() || '<div class="card"><p class="hint">Ҳозирча партия йўқ. Бензин қабул қилинганда (ТТН) шу ерда пайдо бўлади.</p></div>'}</div>`;
   else if(activeTab==='bz_reports') body.innerHTML = tplBenzinReports();
@@ -2310,6 +2313,9 @@ function afterRenderTab(){
   }
   if(activeTab==='bz_hourly'){
     bzHourlyLoad();
+  }
+  if(activeTab==='bz_shift'){
+    bzShiftLoad();
   }
   if(activeTab==='bz_batches'){
     bzBatchesRefresh();
@@ -6217,6 +6223,58 @@ const bzhColor = p => BZH_COLORS[String(p||'').toUpperCase()] || '#64748B';
 const bzhLit = n => (Math.round(Number(n||0)*10)/10).toLocaleString('en-US').replace(/,/g,' ');
 function localISO(d){ const p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
 function bzhAddDays(iso, k){ const d = new Date(iso+'T12:00:00'); d.setDate(d.getDate()+k); return localISO(d); }
+
+// ---- Мега: СМЕНА — FCMC дастуридаги смена (кассир, бошлаш/якунлаш, счётчиклар) сайтда ЎҚИЛАДИ ----
+// Смена FCMC да очилади/ёпилади; агент уни базага юборади. Бу ерда фақат кўрсатилади (қоғоз ҳисоботга ўхшаш).
+function shShow(ts){ return ts ? String(ts).replace('T',' ').slice(5,16) : '—'; }
+function tplBzShift(){
+  return `<h2>🕐 Смена</h2>
+  <p class="hint">Смена ишхона компьютеридаги FCMC дастурида очилади ва ёпилади — бу ерга автоматик келади. Кеча/жорий/сотилган колонка счётчикларидан.</p>
+  <div id="shBody"><p class="hint">Юкланмоқда…</p></div>`;
+}
+function shTableHtml(rows, tot){
+  if(!rows.length) return '<p class="hint">Бу смена давомида сотув йўқ.</p>';
+  const tr = rows.map(x=>`<tr><td>${esc(x.nozzle)}-пистолет · ${esc(x.product||'')}</td><td style="text-align:right">${x.kecha==null?'—':fmt(x.kecha)}</td><td style="text-align:right">${x.joriy==null?'—':fmt(x.joriy)}</td><td style="text-align:right"><b>${fmt(x.sold)}</b></td><td style="text-align:right">${fmt(x.sum)}</td></tr>`).join('');
+  return `<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th>Калонка</th><th>Кеча</th><th>Жорий</th><th>Сотилган</th><th>Сумма</th></tr></thead><tbody>${tr}
+  <tr><td><b>Итог</b></td><td></td><td></td><td style="text-align:right"><b>${fmt(tot.l)}</b></td><td style="text-align:right"><b>${fmt(tot.s)}</b></td></tr></tbody></table></div>`;
+}
+function shRows(sh, dets, sales){
+  const byN = {};
+  sales.forEach(r=>{
+    const o = byN[r.nozzle] = byN[r.nozzle] || { nozzle:r.nozzle, product:r.product, sold:0, sum:0, minV:null, maxV:null };
+    o.sold += Number(r.liters)||0; o.sum += Number(r.amount)||0;
+    const tv = r.total_vol==null ? null : Number(r.total_vol);
+    if(tv!=null){ if(o.maxV==null || tv>o.maxV) o.maxV = tv; const st = tv-Number(r.liters||0); if(o.minV==null || st<o.minV) o.minV = st; }
+  });
+  dets.forEach(d=>{ const o = byN[d.nozzle]; if(o){ o.dOn = d.on_vol; o.dOff = d.off_vol; } });
+  const rows = Object.keys(byN).sort((a,b)=>a-b).map(k=>{
+    const o = byN[k];
+    const kecha = (o.dOn!=null && Number(o.dOn)>0) ? Number(o.dOn) : o.minV;
+    const joriy = (!sh.off_duty ? o.maxV : ((o.dOff!=null && Number(o.dOff)>0) ? Number(o.dOff) : o.maxV));
+    return { nozzle:o.nozzle, product:o.product, kecha, joriy, sold: Math.round(o.sold*100)/100, sum: Math.round(o.sum) };
+  });
+  return { rows, tot:{ l: Math.round(rows.reduce((t,x)=>t+x.sold,0)*100)/100, s: rows.reduce((t,x)=>t+x.sum,0) } };
+}
+async function bzShiftLoad(){
+  const box = document.getElementById('shBody'); if(!box) return;
+  const { data, error } = await sb.from('pump_shifts').select('*').eq('branch','mega').order('on_duty',{ascending:false}).limit(20);
+  if(error){ box.innerHTML = `<div class="card"><p class="hint">Смена жадвали топилмади. 014_mega_shifts.sql ни Supabase'да ишга туширинг.<br>${esc(error.message)}</p></div>`; return; }
+  const list = data || [];
+  if(!list.length){ box.innerHTML = `<div class="card"><p class="hint">Ҳозирча смена йўқ. FCMC дастурида смена очилгач (кассир номи билан) шу ерда пайдо бўлади.</p></div>`; return; }
+  const sns = list.map(x=>x.shift_sn);
+  const [dr, sr] = await Promise.all([
+    sb.from('pump_shift_nozzles').select('*').eq('branch','mega').in('shift_sn', sns),
+    sb.from('pump_sales').select('shift_sn,nozzle,product,liters,amount,total_vol').eq('branch','mega').in('shift_sn', sns).limit(20000)
+  ]);
+  const dets = dr.data || [], sales = sr.data || [];
+  box.innerHTML = list.map((x,i)=>{
+    const sm = shRows(x, dets.filter(d=>d.shift_sn===x.shift_sn), sales.filter(r=>r.shift_sn===x.shift_sn));
+    const open = !x.off_duty;
+    return `<details class="card" ${open||i===0?'open':''} style="padding:10px 12px${open?';border-color:var(--ok,#2e7d32)':''}">
+      <summary><b>${esc(x.cashier||'—')}</b> · ${shShow(x.on_duty)} → ${open?'<b>очиқ</b>':shShow(x.off_duty)} · ${fmt(sm.tot.l)} л · ${fmt(sm.tot.s)}</summary>
+      <div style="margin-top:8px">${shTableHtml(sm.rows, sm.tot)}</div></details>`;
+  }).join('');
+}
 function tplBzHourly(){
   if(!bzHourDate) bzHourDate = localISO(new Date());
   return `
