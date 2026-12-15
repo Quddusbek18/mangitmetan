@@ -1901,6 +1901,7 @@ function tabsForRole(role, station, branch){
     if(branchesOn() && branch==='mega' && role!=='operator') arr.splice(1,0,['bz_hourly','⏱ Соатбай сотув']);
     if(branchesOn() && branch==='mega') arr.splice(1,0,['bz_fills','⛽ Компанияга қуйиш']);
     if(branchesOn() && branch==='mega') arr.splice(1,0,['bz_shift','🕐 Смена']);
+    if(branchesOn() && branch==='mega' && role!=='operator' && role!=='direktor') arr.push(['bz_screen','📺 Экран видеолари']);
     return arr;
   }
   if(station === 'propan'){
@@ -2284,6 +2285,7 @@ function renderTab(){
   else if(activeTab==='bz_daily') body.innerHTML = tplBenzinDaily(role);
   else if(activeTab==='bz_hourly') body.innerHTML = tplBzHourly();
   else if(activeTab==='bz_shift') body.innerHTML = tplBzShift();
+  else if(activeTab==='bz_screen') body.innerHTML = tplBzScreen();
   else if(activeTab==='bz_fills') body.innerHTML = tplBzFills();
   else if(activeTab==='bz_batches') body.innerHTML = `<div id="bzBatchesWrap">${bzBatchesPanelHtml() || '<div class="card"><p class="hint">Ҳозирча партия йўқ. Бензин қабул қилинганда (ТТН) шу ерда пайдо бўлади.</p></div>'}</div>`;
   else if(activeTab==='bz_reports') body.innerHTML = tplBenzinReports();
@@ -2316,6 +2318,9 @@ function afterRenderTab(){
   }
   if(activeTab==='bz_shift'){
     bzShiftLoad();
+  }
+  if(activeTab==='bz_screen'){
+    bzScreenLoad();
   }
   if(activeTab==='bz_batches'){
     bzBatchesRefresh();
@@ -6275,6 +6280,88 @@ async function bzShiftLoad(){
       <div style="margin-top:8px">${shTableHtml(sm.rows, sm.tot)}</div></details>`;
   }).join('');
 }
+
+// ---- Мега: ЭКРАН ВИДЕОЛАРИ (заправкадаги экран шу рўйхатдан ўйнайди; ҳар 5 дақиқада янгиланади) ----
+const SCR_BUCKET = 'screen-videos';
+const SCR_MAX_MB = 50;
+function tplBzScreen(){
+  return `<h2>📺 Экран видеолари</h2>
+  <p class="hint">Бу ерга қўшилган видеолар заправкадаги экранда кетма-кет ўйнайди (энг кўпи билан 5 дақиқада янгиланади). Видео вертикал (9:16) бўлса яхши. Ҳажми ${SCR_MAX_MB} МБ гача.</p>
+  <div class="card">
+    <div class="field"><label>Номи (ўзингиз учун)</label><input type="text" id="scr_title" placeholder="Масалан: Янги йил табриги"></div>
+    <div class="field"><label>Видео файл (.mp4)</label><input type="file" id="scr_file" accept="video/mp4,video/webm"></div>
+    <button class="btn" id="scr_btn" onclick="scrUpload()">⬆️ Юклаш</button>
+    <p class="hint" id="scr_msg" style="margin-top:8px"></p>
+  </div>
+  <div id="scrList"><p class="hint">Юкланмоқда…</p></div>`;
+}
+function scrUrl(path){ return sb.storage.from(SCR_BUCKET).getPublicUrl(path).data.publicUrl; }
+async function bzScreenLoad(){
+  const box = document.getElementById('scrList'); if(!box) return;
+  const { data, error } = await sb.from('screen_videos').select('*').eq('station','mega').order('sort_order').order('created_at');
+  // staff policy барча қаторларни (ҳам фаол эмасларини) кўрсатади
+  if(error){ box.innerHTML = `<div class="card"><p class="hint">Жадвал топилмади. 015_screen_videos.sql ни Supabase'да ишга туширинг.<br>${esc(error.message)}</p></div>`; return; }
+  const list = data || [];
+  if(!list.length){ box.innerHTML = '<div class="card"><p class="hint">Ҳозирча видео йўқ. Юқорида биринчисини юкланг.</p></div>'; return; }
+  box.innerHTML = list.map((v,i)=>`
+    <div class="card" style="padding:12px;${v.active?'':'opacity:.55'}">
+      <div style="display:flex;gap:12px;align-items:center">
+        <video src="${esc(scrUrl(v.path))}#t=0.5" preload="metadata" muted playsinline style="width:64px;height:112px;object-fit:cover;border-radius:8px;background:#000;flex:none"></video>
+        <div style="flex:1;min-width:0"><b>${i+1}. ${esc(v.title||'Номсиз')}</b><div class="hint">${v.active?'Ўйнайди':'Ўчирилган (ўйнамайди)'}</div></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn secondary small" onclick="scrMove('${v.id}',-1)">▲</button>
+        <button class="btn secondary small" onclick="scrMove('${v.id}',1)">▼</button>
+        <button class="btn secondary small" onclick="scrToggle('${v.id}',${!v.active})">${v.active?'⏸ Ўчириб туриш':'▶ Ёқиш'}</button>
+        <button class="btn danger small" onclick="scrDelete('${v.id}')">🗑 Ўчириш</button>
+      </div>
+    </div>`).join('');
+  window._scrList = list;
+}
+async function scrUpload(){
+  const f = document.getElementById('scr_file').files[0];
+  const title = document.getElementById('scr_title').value.trim();
+  const msg = document.getElementById('scr_msg'), btn = document.getElementById('scr_btn');
+  if(!f){ msg.textContent = 'Видео файлни танланг'; return; }
+  if(f.size > SCR_MAX_MB*1024*1024){ msg.textContent = `Файл катта (${(f.size/1048576).toFixed(0)} МБ). ${SCR_MAX_MB} МБ дан кичик қилиб сиқинг.`; return; }
+  btn.disabled = true; msg.textContent = 'Юкланмоқда… (саҳифани ёпманг)';
+  const ext = (f.name.split('.').pop()||'mp4').toLowerCase().replace(/[^a-z0-9]/g,'') || 'mp4';
+  const path = `mega/${Date.now()}.${ext}`;
+  const up = await sb.storage.from(SCR_BUCKET).upload(path, f, { contentType: f.type || 'video/mp4', upsert:false });
+  if(up.error){ btn.disabled = false; msg.textContent = 'Юкланмади: '+up.error.message; return; }
+  const maxSort = (window._scrList||[]).reduce((m,x)=>Math.max(m, Number(x.sort_order)||0), 0);
+  const ins = await sb.from('screen_videos').insert({ station:'mega', title: title || f.name, path, sort_order: maxSort+1, active:true });
+  btn.disabled = false;
+  if(ins.error){ msg.textContent = 'Рўйхатга ёзилмади: '+ins.error.message; return; }
+  document.getElementById('scr_file').value = ''; document.getElementById('scr_title').value = '';
+  msg.textContent = 'Юкланди ✓ — экранда 5 дақиқа ичида пайдо бўлади.';
+  bzScreenLoad();
+}
+async function scrMove(id, dir){
+  const list = window._scrList||[]; const i = list.findIndex(x=>x.id===id); const j = i+dir;
+  if(i<0 || j<0 || j>=list.length) return;
+  const a = list[i], b = list[j];
+  // тартиб рақамларини алмаштирамиз (бир хил бўлса — индекс бўйича янгидан белгилаймиз)
+  const sa = (a.sort_order===b.sort_order) ? j : b.sort_order, sbv = (a.sort_order===b.sort_order) ? i : a.sort_order;
+  const r1 = await sb.from('screen_videos').update({ sort_order: sa }).eq('id', a.id);
+  const r2 = await sb.from('screen_videos').update({ sort_order: sbv }).eq('id', b.id);
+  if(r1.error || r2.error){ toast('Хатолик: '+(r1.error||r2.error).message); return; }
+  bzScreenLoad();
+}
+async function scrToggle(id, on){
+  const { error } = await sb.from('screen_videos').update({ active: on }).eq('id', id);
+  if(error){ toast('Хатолик: '+error.message); return; }
+  bzScreenLoad();
+}
+async function scrDelete(id){
+  const v = (window._scrList||[]).find(x=>x.id===id); if(!v) return;
+  if(!confirm(`«${v.title||'Видео'}» ни ўчирасизми?`)) return;
+  await sb.storage.from(SCR_BUCKET).remove([v.path]);
+  const { error } = await sb.from('screen_videos').delete().eq('id', id);
+  if(error){ toast('Хатолик: '+error.message); return; }
+  bzScreenLoad();
+}
+
 function tplBzHourly(){
   if(!bzHourDate) bzHourDate = localISO(new Date());
   return `
