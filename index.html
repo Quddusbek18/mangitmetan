@@ -1024,7 +1024,7 @@ async function boot(){
 
   sb.auth.onAuthStateChange((event, session)=>{
     if(event === 'SIGNED_OUT'){ state = {session:null, profile:null, companies:[],prices:[],taxRates:[],fixedCosts:[],prepayments:[],otherExpenses:[],entries:[],deliveries:[],payments:[],
-      fuelTypes:[],fuelPrices:[],dispensers:[],benzinEntries:[],benzinCompanySales:[],benzinDeliveries:[],employees:[],employeeSalaries:[],gapLedger:[],entryEditLog:[],bankTx:[],projectNotes:[],
+      fuelTypes:[],fuelPrices:[],dispensers:[],benzinEntries:[],benzinCompanySales:[],benzinDeliveries:[],stockChecks:[],employees:[],employeeSalaries:[],gapLedger:[],entryEditLog:[],bankTx:[],projectNotes:[],
       companyVehicles:[],companyContacts:[],companyFills:[],companyDisputes:[],fillsEnabled:false,fillsLoadError:null}; renderLogin(); }
   });
 }
@@ -1207,6 +1207,8 @@ async function loadAll(){
   state.bankTx = bankTx.data || [];
   state.projectNotes = projectNotes.data || [];
   await loadPumpDaily();
+  await loadStockChecks();
+  await loadRecoCfg();
   state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries','prepayments']).forEach(k=>{ state.raw[k] = state[k] || []; });
   if(!state.branch) initBranch();
   applyBranchScope();
@@ -4541,18 +4543,43 @@ function bzNegStockWarn(){
   return `<div class="card" style="border:1px solid #dc2626;background:rgba(220,38,38,.08);margin-top:8px"><b class="bad-text">⚠ Қолдиқ манфий: ${neg.map(s=>esc(s.fuelType.name)+' '+fmt(Math.round(s.balance))+' л').join(', ')}</b>
     <p class="hint" style="margin:6px 0 0">Бундай бўлиши мумкин эмас — демак бир ёки бир нечта қабул (келган ёқилғи) киритилмаган. Таннарх шунгача нотўғри чиқади. Қабулни киритинг ёки "Текшириш" орқали қолдиқни солиштиринг.</p></div>`;
 }
-function bzStockAt(ftId, date){
-  const calc = benzinComputeAll();
+async function loadStockChecks(){
+  try{
+    const { data, error } = await sb.from('benzin_stock_checks').select('*').order('check_date',{ascending:false}).limit(500);
+    state.stockChecks = error ? [] : (data||[]);
+  }catch(e){ state.stockChecks = []; }
+}
+// Хом (тузатишсиз) ҳисобий қолдиқ: келган − сотилган, шу санагача
+function bzStockAt(ftId, date, calc){
+  calc = calc || benzinComputeAll();
   let sold = 0;
   (state.benzinEntries||[]).forEach(e=>{ if(e.date<=date && calc[e.id] && calc[e.id].soldByFuel[ftId]) sold += calc[e.id].soldByFuel[ftId]; });
   let rec = 0;
   (state.benzinDeliveries||[]).forEach(d=>{ if(d.fuel_type_id===ftId && d.date<=date) rec += Number(d.liters)||0; });
   return { rec, sold, book: rec - sold };
 }
+// ТАЯНЧ (якорь): ҳар бир ёқилғи учун ОХИРГИ текширув. Қолдиқ шу санада
+// ҳақиқий рақамга тенглаштирилади, кейингиси = таянч + кейин келган − кейин сотилган.
+function bzAnchors(){
+  const out = {};
+  (state.stockChecks||[]).filter(c=> !branchesOn() || (c.branch||'mangit')===curBranch()).forEach(c=>{
+    const o = out[c.fuel_type_id];
+    const d = String(c.check_date).slice(0,10);
+    if(!o || d>o.date || (d===o.date && c.id>o.id)) out[c.fuel_type_id] = { date:d, id:c.id, measured:Number(c.measured_liters)||0, ftId:c.fuel_type_id };
+  });
+  return out;
+}
+// ftId -> { date, adj } ; adj = ҳақиқий − хом ҳисобий (шу санада)
+function bzAnchorAdj(calc){
+  calc = calc || benzinComputeAll();
+  const out = {}, an = bzAnchors();
+  Object.keys(an).forEach(f=>{ out[f] = { date: an[f].date, adj: an[f].measured - bzStockAt(f, an[f].date, calc).book }; });
+  return out;
+}
 async function bzStockCheck(ftId){
   if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
   const name = fuelTypeName(ftId);
-  const date = prompt(name+' — қайси сана охиридаги қолдиқни текширмоқчисиз? (ЙИЛ-ОЙ-КУН)', todayISO());
+  const date = prompt(name+' — қайси сана ОХИРИДАГИ қолдиқ? (ЙИЛ-ОЙ-КУН)', todayISO());
   if(!date) return;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){ toast("Сана нотўғри"); return; }
   const v = prompt(name+' — ҳақиқий қолдиқ (литр). Қоғоздаги ёки идишда ўлчанган:', '');
@@ -4560,23 +4587,23 @@ async function bzStockCheck(ftId){
   const measured = parseFloat(String(v).replace(/\s/g,'').replace(',','.'));
   if(isNaN(measured)){ toast("Рақам киритинг"); return; }
   const st = bzStockAt(ftId, date), diff = measured - st.book;
-  if(!askConfirm('Қолдиқни текшириш', [['Жой', placeName('benzin')], ['Ёқилғи', name], ['Сана', date], ['Ҳисобий қолдиқ', fmt(Math.round(st.book))+' л'], ['Ҳақиқий қолдиқ', fmt(Math.round(measured))+' л'], ['Фарқ', (diff>0?'+':'')+fmt(Math.round(diff))+' л']],
-      Math.abs(diff)>50 ? 'Фарқ катта: қабул киритилмаган ёки сотув икки марта ҳисобланган бўлиши мумкин. Сақлайсизми?' : null)) return;
+  if(!askConfirm('Қолдиқни тўғрилаш', [['Жой', placeName('benzin')], ['Ёқилғи', name], ['Сана', date], ['Сайтдаги қолдиқ', fmt(Math.round(st.book))+' л'], ['Ҳақиқий қолдиқ', fmt(Math.round(measured))+' л'], ['Фарқ', (diff>0?'+':'')+fmt(Math.round(diff))+' л']],
+      'Шу сана ҳақиқий қолдиқ ТАЯНЧ бўлади: сайт қолдиғи ва таннарх шундан бошлаб ҳисобланади.')) return;
   const note = Math.abs(diff)>50 ? (prompt('Фарқ сабаби (ихтиёрий):','')||null) : null;
   const { error } = await sb.from('benzin_stock_checks').insert({
     ...branchField(), check_date: date, fuel_type_id: ftId, measured_liters: measured, book_liters: Math.round(st.book*100)/100,
     diff: Math.round(diff*100)/100, note, created_by_name: state.profile.full_name });
   if(error){ toast("Хатолик: "+error.message+" (010_stock_checks.sql ишга туширилганми?)"); return; }
-  toast("Текширув сақланди ✓"); bzChecksLoad();
+  toast("Қолдиқ тўғриланди ✓"); await loadStockChecks(); renderTab();
 }
-async function bzChecksLoad(){
+function bzChecksLoad(){
   const w = document.getElementById('bzChecksWrap'); if(!w) return;
-  let q = sb.from('benzin_stock_checks').select('*').order('check_date',{ascending:false}).order('id',{ascending:false}).limit(8);
-  if(branchesOn()) q = q.eq('branch', curBranch());
-  const { data, error } = await q;
-  const w2 = document.getElementById('bzChecksWrap'); if(!w2) return;
-  if(error || !data || !data.length){ w2.innerHTML = '<p class="hint" style="margin-top:8px">Текширувлар ҳали йўқ. Ҳафтада бир марта қоғоздаги қолдиқни "Текшириш" орқали киритиб туринг — фарқ дарҳол кўринади.</p>'; return; }
-  w2.innerHTML = `<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Сана</th><th>Ёқилғи</th><th>Ҳисобий</th><th>Ҳақиқий</th><th>Фарқ</th></tr></thead><tbody>${data.map(r=>`<tr><td>${esc(String(r.check_date).slice(0,10))}</td><td>${esc(fuelTypeName(r.fuel_type_id))}</td><td>${fmt(Math.round(r.book_liters))}</td><td>${fmt(Math.round(r.measured_liters))}</td><td class="${Math.abs(r.diff)>50?'bad-text':'good-text'}"><b>${r.diff>0?'+':''}${fmt(Math.round(r.diff))}</b>${r.note?' · '+esc(r.note):''}</td></tr>`).join('')}</tbody></table></div>`;
+  const calc = benzinComputeAll();
+  const rows = (state.stockChecks||[]).filter(c=> !branchesOn() || (c.branch||'mangit')===curBranch()).slice(0,8);
+  if(!rows.length){ w.innerHTML = '<p class="hint" style="margin-top:8px">Тўғрилашлар ҳали йўқ. "Текшириш" орқали қоғоздаги қолдиқни киритинг — шундан бошлаб ҳисоб аниқ бўлади.</p>'; return; }
+  w.innerHTML = `<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Сана</th><th>Ёқилғи</th><th>Сайтда</th><th>Ҳақиқий</th><th>Фарқ</th></tr></thead><tbody>${rows.map(r=>{
+    const d = String(r.check_date).slice(0,10), book = bzStockAt(r.fuel_type_id, d, calc).book, m = Number(r.measured_liters)||0, df = m-book;
+    return `<tr><td>${esc(d)}</td><td>${esc(fuelTypeName(r.fuel_type_id))}</td><td>${fmt(Math.round(book))}</td><td>${fmt(Math.round(m))}</td><td class="${Math.abs(df)>50?'bad-text':'good-text'}"><b>${df>0?'+':''}${fmt(Math.round(df))}</b>${r.note?' · '+esc(r.note):''}</td></tr>`;}).join('')}</tbody></table></div>`;
 }
 function benzinStockSummary(){
   const calc = benzinComputeAll();
@@ -4586,10 +4613,108 @@ function benzinStockSummary(){
   });
   const deliveredTotals = {};
   state.benzinDeliveries.forEach(d=>{ deliveredTotals[d.fuel_type_id] = (deliveredTotals[d.fuel_type_id]||0) + Number(d.liters); });
+  const adjs = bzAnchorAdj(calc);
   return state.fuelTypes.map(ft=>{
     const delivered = deliveredTotals[ft.id]||0, sold = soldTotals[ft.id]||0;
-    return { fuelType: ft, delivered, sold, balance: delivered - sold };
+    const adj = adjs[ft.id] ? adjs[ft.id].adj : 0;
+    return { fuelType: ft, delivered, sold, adj, anchorDate: adjs[ft.id] ? adjs[ft.id].date : null, balance: delivered - sold + adj };
   });
+}
+
+// ---- Мега: қолдиқ кунлар ва соатлар бўйича (ҳисобий: келган − сотилган, таянчга тўғриланган) ----
+function bzStockFuels(){
+  const calc = benzinComputeAll(), used = new Set();
+  (state.benzinDeliveries||[]).forEach(d=>used.add(d.fuel_type_id));
+  Object.values(calc).forEach(c=>Object.keys(c.soldByFuel).forEach(f=>{ if(c.soldByFuel[f]) used.add(f); }));
+  return state.fuelTypes.filter(ft=>used.has(ft.id));
+}
+function bzDayMove(date, calc){
+  const out = {};
+  (state.benzinDeliveries||[]).forEach(d=>{ if(String(d.date).slice(0,10)===date){ const o = out[d.fuel_type_id] = out[d.fuel_type_id] || {rec:0,sold:0}; o.rec += Number(d.liters)||0; } });
+  (state.benzinEntries||[]).forEach(e=>{ if(String(e.date).slice(0,10)===date && calc[e.id]) Object.keys(calc[e.id].soldByFuel).forEach(f=>{ const o = out[f] = out[f] || {rec:0,sold:0}; o.sold += calc[e.id].soldByFuel[f]||0; }); });
+  return out;
+}
+function bzStockEndOfDay(ftId, date, calc, adjs){
+  return bzStockAt(ftId, date, calc).book + (adjs[ftId] ? adjs[ftId].adj : 0);
+}
+function bzAvgDaily(ftId, calc, days){
+  days = days || 7; let tot = 0, n = 0;
+  for(let k=1; k<=days; k++){ const m = bzDayMove(bzhAddDays(todayISO(), -k), calc)[ftId]; if(m && m.sold>0){ tot += m.sold; n++; } }
+  return n ? tot/n : 0;
+}
+function bzStockNowHtml(){
+  if(!isMegaAuto()) return '';
+  const calc = benzinComputeAll(), adjs = bzAnchorAdj(calc), today = todayISO();
+  const fuels = bzStockFuels(); if(!fuels.length) return '';
+  const cards = fuels.map(ft=>{
+    const bal = bzStockEndOfDay(ft.id, today, calc, adjs), avg = bzAvgDaily(ft.id, calc, 7);
+    const days = avg>0 ? bal/avg : null;
+    const col = bal<=0 ? '#dc2626' : (days!==null && days<1 ? '#dc2626' : (days!==null && days<2 ? '#E08A1E' : '#10B981'));
+    const dTxt = bal<=0 ? 'Қолдиқ тугаган ёки қабул киритилмаган' : (days===null ? '' : '≈ '+(days<10 ? days.toFixed(1) : Math.round(days))+' кунга етади');
+    return `<div style="flex:1 1 150px;border-left:5px solid ${col};background:var(--navy-wash);border-radius:10px;padding:10px 12px">
+      <div class="hint" style="margin:0">${esc(ft.name)}</div>
+      <div style="font-size:26px;font-weight:700;line-height:1.2">${fmt(Math.round(bal))} <span style="font-size:14px;font-weight:600">л</span></div>
+      <div class="hint" style="margin:2px 0 0;color:${col}">${dTxt}</div>
+      ${avg>0 ? `<div class="hint" style="margin:0">ўртача сотув ${fmt(Math.round(avg))} л/кун</div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="card"><div class="section-title"><h2>Ҳозирги қолдиқ</h2></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${cards}</div>
+    <p class="hint" style="margin-top:8px">Ҳисобий қолдиқ: келган − сотилган (колонка тизими). Идишдаги ҳақиқий қолдиқ билан фарқ бўлса, «Ҳисоботлар → Текшириш» орқали тўғриланг.</p></div>`;
+}
+function bzStockDaysHtml(n){
+  if(!isMegaAuto()) return '';
+  n = n || 14;
+  const calc = benzinComputeAll(), adjs = bzAnchorAdj(calc), fuels = bzStockFuels(); if(!fuels.length) return '';
+  const today = todayISO();
+  const tables = fuels.map(ft=>{
+    let rows = '';
+    for(let k=0; k<n; k++){
+      const dt = bzhAddDays(today, -k), m = (bzDayMove(dt, calc)[ft.id]) || {rec:0,sold:0};
+      const end = bzStockEndOfDay(ft.id, dt, calc, adjs);
+      rows += `<tr><td>${esc(dt.slice(5).replace('-','.'))}${k===0?' <span class="hint">(бугун)</span>':''}</td>
+        <td style="text-align:right">${m.rec?'+'+fmt(Math.round(m.rec)):'—'}</td>
+        <td style="text-align:right">${m.sold?fmt(Math.round(m.sold)):'—'}</td>
+        <td style="text-align:right"><b class="${end<0?'bad-text':''}">${fmt(Math.round(end))}</b></td></tr>`;
+    }
+    return `<h3 style="margin:12px 0 4px">${esc(ft.name)}</h3>
+      <div class="table-wrap"><table><thead><tr><th>Сана</th><th style="text-align:right">Келди (л)</th><th style="text-align:right">Сотилди (л)</th><th style="text-align:right">Кун охири қолдиқ (л)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }).join('');
+  return `<div class="card"><div class="section-title"><h2>Қолдиқ — кунлар бўйича</h2></div>
+    <p class="hint">Охирги ${n} кун: ҳар куни қанча келди, қанча сотилди ва кун охирида қанча қолди.</p>${tables}</div>`;
+}
+function bzStockRender(){
+  const box = document.getElementById('bzStockCard'); if(!box) return;
+  box.innerHTML = bzStockNowHtml() + bzStockDaysHtml(14);
+}
+// Соатбай қолдиқ: кун бошидаги қолдиқ + шу куни келган − соатма-соат сотилган (pump_sales)
+function bzStockHourlyHtml(rows, day){
+  if(!isMegaAuto()) return '';
+  const calc = benzinComputeAll(), adjs = bzAnchorAdj(calc), fuels = bzStockFuels(); if(!fuels.length) return '';
+  const prev = bzhAddDays(day, -1), mv = bzDayMove(day, calc);
+  const open = {};
+  fuels.forEach(ft=>{ open[ft.id] = bzStockEndOfDay(ft.id, prev, calc, adjs) + ((mv[ft.id]||{}).rec||0); });
+  const soldH = {}; // soat -> fuelId -> литр
+  rows.forEach(r=>{
+    const fid = pumpFuelId(r.product); if(!fid) return;
+    const h = parseInt(String(r.sold_at).slice(11,13),10);
+    const o = soldH[h] = soldH[h] || {}; o[fid] = (o[fid]||0) + Number(r.liters||0);
+  });
+  const hs = Object.keys(soldH).map(Number); if(!hs.length) return '';
+  const h0 = Math.min(...hs), h1 = Math.max(...hs);
+  const cum = {}; fuels.forEach(ft=>{ cum[ft.id] = open[ft.id]; });
+  let body = '', last = null;
+  for(let h=h0; h<=h1; h++){
+    fuels.forEach(ft=>{ cum[ft.id] -= ((soldH[h]||{})[ft.id]||0); });
+    last = {h, vals:Object.assign({}, cum)};
+    body += `<tr><td>${String(h).padStart(2,'0')}:00</td>${fuels.map(ft=>`<td style="text-align:right"><b class="${cum[ft.id]<0?'bad-text':''}">${fmt(Math.round(cum[ft.id]))}</b></td>`).join('')}</tr>`;
+  }
+  const head = `<tr><th>Соат (охирида)</th>${fuels.map(ft=>`<th style="text-align:right">${esc(ft.name)} (л)</th>`).join('')}</tr>`;
+  const startRow = `<tr style="color:var(--text-2)"><td>Кун боши</td>${fuels.map(ft=>`<td style="text-align:right">${fmt(Math.round(open[ft.id]))}</td>`).join('')}</tr>`;
+  const nowTxt = (day===todayISO() && last) ? `<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px">${fuels.map(ft=>`<div><div class="hint">${esc(ft.name)} — ҳозир</div><div style="font-size:22px;font-weight:700">${fmt(Math.round(last.vals[ft.id]))} л</div></div>`).join('')}</div>` : '';
+  return `<div class="card"><h3 style="margin-top:0">Соатлар бўйича қолдиқ</h3>${nowTxt}
+    <div class="table-wrap"><table><thead>${head}</thead><tbody>${startRow}${body}</tbody></table></div>
+    <p class="hint" style="margin-bottom:0">Кун боши қолдиғига шу куни келган бензин қўшилган (қайси соатда келгани ёзилмайди).</p></div>`;
 }
 
 // ФИФО (аввал келган — аввал сотилган) таннарх ҳисоби: ҳар бир ЕТКАЗИБ
@@ -4628,7 +4753,23 @@ function benzinFifoCogs(){
   // бошқа солиқ созламалари ўзгарса ҳам, таннарх ҳисоби ҳеч қачон бузилмайди —
   // у фақат ҳақиқий кирим ёзувларига боғлиқ.
   const lastKnownCost = {};
+  // Таянч тузатишлари: сана ўтгач партиялар қолдиғи ҳақиқий қолдиққа тенглаштирилади (фойда ҳисобига таъсир қилмайди)
+  const pendAdj = Object.entries(bzAnchorAdj(calc)).map(([ftId,a])=>({ftId, date:a.date, adj:a.adj}));
+  const applyAdj = (limitDate)=>{
+    pendAdj.filter(p=>!p.done && (limitDate===null || p.date < limitDate)).forEach(p=>{
+      p.done = true;
+      const bs = batchesByFuel[p.ftId] || (batchesByFuel[p.ftId] = []);
+      if(p.adj > 0){
+        const last = bs.length ? bs[bs.length-1].costPerLiter : null;
+        bs.push({ date:p.date, remaining:p.adj, costPerLiter: lastKnownCost[p.ftId]!=null ? lastKnownCost[p.ftId] : last });
+      } else if(p.adj < 0){
+        let need = -p.adj;
+        for(const b of bs){ if(need<=0) break; const t = Math.min(b.remaining, need); if(t>0){ b.remaining -= t; need -= t; } }
+      }
+    });
+  };
   asc.forEach(e=>{
+    applyAdj(e.date);
     const c = calc[e.id];
     if(!c) return;
     const byFuel = {};
@@ -4662,6 +4803,7 @@ function benzinFifoCogs(){
     });
     cogsByEntry[e.id] = { byFuel, totalCogs };
   });
+  applyAdj(null);
   return cogsByEntry;
 }
 
@@ -4966,7 +5108,7 @@ function tplBenzinDaily(role){
     <p class="hint">Қабул қилишлар тарихи (сана бўйича қидириш, таҳрирлаш ва ўчириш) — <b onclick="switchTab('bz_reports')" style="cursor:pointer;color:var(--accent)">Ҳисоботлар → Накладной тарихи</b> бўлимида. Операторга бу бўлим (ва бутун "Ҳисоботлар" таби) умуман кўринмайди.</p>
   </div>`;
 
-  return entryFormHtml + receiveFormHtml;
+  return (isMegaAuto() ? `<div id="bzStockCard"></div>` : '') + entryFormHtml + receiveFormHtml;
 }
 
 function tplBenzinReports(){
@@ -5009,7 +5151,7 @@ function tplBenzinReports(){
     <div class="section-title"><h2>Заҳира (бухгалтерия ҳисоби)</h2></div>
     <p class="hint">⚠ Бу ҳақиқий тankни ўлчайдиган асбобдан эмас — фақат "келган − сотилган" ҳисоби. Назорат учун фойдаланинг, лекин 100% аниқ деб қабул қилманг.</p>
     <div class="table-wrap"><table><thead><tr><th>Ёқилғи</th><th>Жами келган</th><th>Жами сотилган</th><th>Ҳисобий қолдиқ</th><th></th></tr></thead>
-      <tbody>${stock.map(s=>`<tr${s.balance<-50?' style="background:rgba(220,38,38,.10)"':''}><td>${esc(s.fuelType.name)}</td><td>${fmt(s.delivered)}</td><td>${fmt(s.sold)}</td><td><b class="${s.balance<-50?'bad-text':''}">${fmt(Math.round(s.balance))}</b></td><td>${(s.delivered||s.sold)?`<button class="link-btn" onclick="bzStockCheck('${s.fuelType.id}')">Текшириш</button>`:''}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">Маълумот йўқ</td></tr>`}</tbody></table>
+      <tbody>${stock.map(s=>`<tr${s.balance<-50?' style="background:rgba(220,38,38,.10)"':''}><td>${esc(s.fuelType.name)}</td><td>${fmt(s.delivered)}</td><td>${fmt(s.sold)}</td><td><b class="${s.balance<-50?'bad-text':''}">${fmt(Math.round(s.balance))}</b>${s.anchorDate?`<br><small class="hint">${esc(s.anchorDate)} дан тўғриланган (${s.adj>0?'+':''}${fmt(Math.round(s.adj))})</small>`:''}</td><td>${(s.delivered||s.sold)?`<button class="link-btn" onclick="bzStockCheck('${s.fuelType.id}')">Текшириш</button>`:''}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">Маълумот йўқ</td></tr>`}</tbody></table>
     </div>
     ${bzNegStockWarn()}
     <div id="bzChecksWrap"></div>
@@ -5416,7 +5558,7 @@ function afterRenderBenzinDaily(){
   benzinPending = { sales: [] };
   renderBenzinSalesGrid();
   document.querySelectorAll('#bzDispenserFields input').forEach(inp=>inp.addEventListener('input', recalcBenzinPreview));
-  if(isMegaAuto()){ bzAutoRender(); loadPumpDaily().then(()=>{ if(activeTab==='bz_daily') bzAutoRender(); }); }
+  if(isMegaAuto()){ bzStockRender(); bzAutoRender(); loadPumpDaily().then(()=>{ if(activeTab==='bz_daily'){ bzStockRender(); bzAutoRender(); } }); }
   recalcBenzinPreview();
 }
 // Мега: танланган кун учун колонка тизимидан келган сотув (кўрсаткич киритилмайди).
@@ -5956,8 +6098,25 @@ function tplPropan(){
 // қўлда ўзгартириш мумкин (шу браузерда сақланади).
 // ============================================================
 const BZ_RECO_KEY = 'bz_reco_cfg_v1';
-function bzRecoCfg(){ try{ return JSON.parse(localStorage.getItem(BZ_RECO_KEY)||'{}')||{}; }catch(e){ return {}; } }
-function bzRecoSaveCfg(c){ try{ localStorage.setItem(BZ_RECO_KEY, JSON.stringify(c)); }catch(e){} }
+// Тавсия нарх созламалари (мақсад соф фойда, доимий харажат, қўшимча) — УМУМИЙ: базада (app_settings) сақланади,
+// шунда барча телефонларда бир хил кўринади. База ишламаса — телефоннинг ўзидаги нусха ишлатилади.
+let BZ_RECO_SHARED = {};
+function bzRecoLocal(){ try{ return JSON.parse(localStorage.getItem(BZ_RECO_KEY)||'{}')||{}; }catch(e){ return {}; } }
+function bzRecoCfg(){ const s = BZ_RECO_SHARED[curBranch()]; return (s && typeof s==='object') ? Object.assign({}, s) : bzRecoLocal(); }
+function bzRecoSaveCfg(c){
+  BZ_RECO_SHARED[curBranch()] = c;
+  try{ localStorage.setItem(BZ_RECO_KEY, JSON.stringify(c)); }catch(e){}
+  sb.from('app_settings').upsert({ key:'bz_reco_cfg', branch:curBranch(), value:c, updated_by_name:(state.profile||{}).full_name||null, updated_at:new Date().toISOString() }, { onConflict:'key,branch' })
+    .then(({error})=>{ if(error) toast('Умумий сақланмади: '+error.message+' (011_app_settings.sql ишга туширилганми?)'); });
+}
+async function loadRecoCfg(){
+  try{
+    const { data, error } = await sb.from('app_settings').select('branch,value').eq('key','bz_reco_cfg');
+    if(error) return;
+    const m = {}; (data||[]).forEach(r=>{ m[r.branch] = r.value || {}; });
+    BZ_RECO_SHARED = m;
+  }catch(e){}
+}
 function bzRecoBaseline(){
   // Вақт чекловисиз: ёзув бор БАРЧА ойлар (жорий ой ҳам, ўтган ойларнинг ҳаммаси ҳам) —
   // "нормал сотувдан литрига қоладиган" ўртача соф фойда шундан олинади.
@@ -5992,9 +6151,11 @@ function bzBatchState(){
         id:d.id, date:d.date, ttn:d.ttn_number||'', liters, remaining:liters,
         cost: (sum>0 && liters>0) ? sum/liters : null });
     });
+  const adjs = bzAnchorAdj();
   Object.keys(byFuel).forEach(f=>{
-    let need = sold[f]||0;
+    let need = (sold[f]||0) - (adjs[f] ? adjs[f].adj : 0);
     byFuel[f].forEach(b=>{ const t = Math.min(b.remaining, need); b.remaining -= t; need -= t; });
+    if(need < 0 && byFuel[f].length) byFuel[f][byFuel[f].length-1].remaining -= need;
   });
   return byFuel;
 }
@@ -6130,6 +6291,7 @@ function bzHourlyRender(rows, agent){
       ${perProd.map(x=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><i style="width:10px;height:10px;border-radius:3px;background:${bzhColor(x.p)}"></i><b>${esc(x.p)}</b> ${bzhLit(x.l)} л · ${fmt(x.s)}</span>`).join('')}
     </div>
   </div>`;
+  html += bzStockHourlyHtml(rows, bzHourDate || localISO(new Date()));
   let bars = '';
   for(let h=h0; h<=h1; h++){
     const o = byH[h];
@@ -6217,7 +6379,7 @@ async function bzBatchesRefresh(){
   clearTimeout(bzBatchTimer);
   const wrap = document.getElementById('bzBatchesWrap'); if(!wrap) return;
   if(isMegaAuto()){
-    await loadPumpDaily();
+    await loadPumpDaily(); await loadRecoCfg();
     const w2 = document.getElementById('bzBatchesWrap'); if(!w2) return;
     w2.innerHTML = bzBatchesPanelHtml() || '<div class="card"><p class="hint">Ҳозирча партия йўқ.</p></div>';
     bzBatchTimer = setTimeout(bzBatchesRefresh, 60000);
