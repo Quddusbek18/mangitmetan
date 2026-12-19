@@ -4616,6 +4616,27 @@ function bzChecksLoad(){
     const d = String(r.check_date).slice(0,10), book = bzStockAt(r.fuel_type_id, d, calc).book, m = Number(r.measured_liters)||0, df = m-book;
     return `<tr><td>${esc(d)}</td><td>${esc(fuelTypeName(r.fuel_type_id))}</td><td>${fmt(Math.round(book))}</td><td>${fmt(Math.round(m))}</td><td class="${Math.abs(df)>50?'bad-text':'good-text'}"><b>${df>0?'+':''}${fmt(Math.round(df))}</b>${r.note?' · '+esc(r.note):''}</td></tr>`;}).join('')}</tbody></table></div>`;
 }
+// ---- FVV бензини: бизнинг идишда, лекин ЭГАСИ FVV. Қарз = келган − FVV қуйган (литрда) ----
+function bzFvvLedger(){
+  const dels = (state.benzinDeliveries||[]).filter(d=>/fvv/i.test(d.owner_name||''));
+  if(!dels.length) return null;
+  const from = dels.map(d=>String(d.date).slice(0,10)).sort()[0];
+  const ids = new Set((state.companies||[]).filter(c=>/fvv/i.test(c.name||'')).map(c=>c.id));
+  const dateOf = {}; (state.benzinEntries||[]).forEach(e=>{ dateOf[e.id] = String(e.date).slice(0,10); });
+  const rec = dels.reduce((t,d)=>t+(Number(d.liters)||0),0);
+  const used = (state.benzinCompanySales||[]).filter(x=>ids.has(x.company_id) && (dateOf[x.entry_id]||'')>=from).reduce((t,x)=>t+(Number(x.liters)||0),0);
+  return { from, rec, used, left: rec-used };
+}
+function bzFvvHtml(){
+  const l = bzFvvLedger(); if(!l) return '';
+  return `<div class="card" style="border-left:5px solid #E08A1E"><div class="section-title"><h2>FVV бензини (биздаги қарз, литрда)</h2></div>
+    <div class="table-wrap"><table><tbody>
+      <tr><td>FVV учун келган (${esc(l.from)} дан)</td><td><b>${fmt(Math.round(l.rec))} л</b></td></tr>
+      <tr><td>FVV қуйиб олган</td><td><b>${fmt(Math.round(l.used))} л</b></td></tr>
+      <tr><td>Биз FVV га қарзмиз (қолган)</td><td><b class="${l.left<0?'bad-text':''}">${fmt(Math.round(l.left))} л</b></td></tr>
+    </tbody></table></div>
+    <p class="hint">Идишдаги ўзимизнинг бензин ≈ ҳисобий қолдиқ − ${fmt(Math.round(l.left))} л. FVV қуйган литрлар "Компанияларга сотилган"дан олинади.</p></div>`;
+}
 function benzinStockSummary(){
   const calc = benzinComputeAll();
   const soldTotals = {}; // fuelTypeId -> jami sotilgan litr
@@ -5114,6 +5135,7 @@ function tplBenzinDaily(role){
       <div class="field" style="flex:2"><label>Етказиб берувчи</label><input type="text" id="bd_supplier" placeholder="Тахиаташ нефтебазаси"></div>
       <div class="field" style="flex:2"><label>Шартнома/Биржа рақами</label><input type="text" id="bd_contract" placeholder="Биржа Т 8766613 от 18.09.2026"></div>
     </div>
+    <div class="field"><label>Бензин эгаси</label><select id="bd_owner"><option value="">Ўзимизники</option><option value="FVV">FVV нинг бензини (ТТН бошқа ном билан келган)</option></select></div>
     <div class="field"><label>Накладной расми (ихтиёрий)</label><input type="file" id="bd_photo" accept="image/*"></div>
     <button class="btn secondary" style="margin-top:10px" onclick="addBenzinDelivery()" id="bd_submitBtn">Қабул қилиш</button>
   </div>
@@ -5160,6 +5182,7 @@ function tplBenzinReports(){
       <tbody>${monthlyRevenueRows('benzin').map(r=>`<tr><td>${r.month}</td><td>${fmt(r.revenue)}</td><td class="${r.netProfit<0?'bad-text':'good-text'}">${fmt(r.netProfit)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Маълумот йўқ</td></tr>'}</tbody></table>
     </div>
   </div>
+  ${bzFvvHtml()}
   <div class="card">
     <div class="section-title"><h2>Заҳира (бухгалтерия ҳисоби)</h2></div>
     <p class="hint">⚠ Бу ҳақиқий тankни ўлчайдиган асбобдан эмас — фақат "келган − сотилган" ҳисоби. Назорат учун фойдаланинг, лекин 100% аниқ деб қабул қилманг.</p>
@@ -6734,6 +6757,7 @@ async function addBenzinDelivery(){
       ttn_number: document.getElementById('bd_ttn').value.trim() || null,
       supplier_name: document.getElementById('bd_supplier').value.trim() || null,
       contract_no: document.getElementById('bd_contract').value.trim() || null,
+      ...(((document.getElementById('bd_owner')||{}).value) ? { owner_name: document.getElementById('bd_owner').value } : {}),
       photo_path: photoPath,
       received_by_name: state.profile.full_name
     });
