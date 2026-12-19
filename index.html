@@ -1208,7 +1208,7 @@ async function loadAll(){
   state.projectNotes = projectNotes.data || [];
   await loadPumpDaily();
   await loadStockChecks();
-  await loadRecoCfg();
+  await loadRecoCfg(); await loadDeadStock();
   state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries','prepayments']).forEach(k=>{ state.raw[k] = state[k] || []; });
   if(!state.branch) initBranch();
   applyBranchScope();
@@ -4658,18 +4658,20 @@ function bzStockNowHtml(){
   const calc = benzinComputeAll(), adjs = bzAnchorAdj(calc), today = todayISO();
   const fuels = bzStockFuels(); if(!fuels.length) return '';
   const cards = fuels.map(ft=>{
-    const bal = bzStockEndOfDay(ft.id, today, calc, adjs), avg = bzAvgDaily(ft.id, calc, 7);
+    const total = bzStockEndOfDay(ft.id, today, calc, adjs), dead = bzDead(ft.id), avg = bzAvgDaily(ft.id, calc, 7);
+    const bal = total - dead;
     const days = avg>0 ? bal/avg : null;
     const col = bal<=0 ? '#dc2626' : (days!==null && days<1 ? '#dc2626' : (days!==null && days<2 ? '#E08A1E' : '#10B981'));
-    const dTxt = bal<=0 ? 'Қолдиқ тугаган ёки қабул киритилмаган' : (days===null ? '' : '≈ '+(days<10 ? days.toFixed(1) : Math.round(days))+' кунга етади');
+    const dTxt = bal<=0 ? 'Сотиладиган бензин тугаган (бакда фақат доимий қолдиқ)' : (days===null ? '' : '≈ '+(days<10 ? days.toFixed(1) : Math.round(days))+' кунга етади');
     return `<div style="flex:1 1 150px;border-left:5px solid ${col};background:var(--navy-wash);border-radius:10px;padding:10px 12px">
       <div class="hint" style="margin:0">${esc(ft.name)}</div>
       <div style="font-size:26px;font-weight:700;line-height:1.2">${fmt(Math.round(bal))} <span style="font-size:14px;font-weight:600">л</span></div>
       <div class="hint" style="margin:2px 0 0;color:${col}">${dTxt}</div>
       ${avg>0 ? `<div class="hint" style="margin:0">ўртача сотув ${fmt(Math.round(avg))} л/кун</div>` : ''}
+      <div class="hint" style="margin:4px 0 0">Бакда жами: ${fmt(Math.round(total))} л · олиб бўлмайдиган: ${fmt(Math.round(dead))} л <button class="link-btn" onclick="bzSetDead('${ft.id}')">ўзгартириш</button></div>
     </div>`;
   }).join('');
-  return `<div class="card"><div class="section-title"><h2>Ҳозирги қолдиқ</h2></div>
+  return `<div class="card"><div class="section-title"><h2>Сотиладиган қолдиқ (колонкадан олса бўладиган)</h2></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">${cards}</div>
     <p class="hint" style="margin-top:8px">Ҳисобий қолдиқ: келган − сотилган (колонка тизими). Идишдаги ҳақиқий қолдиқ билан фарқ бўлса, «Ҳисоботлар → Текшириш» орқали тўғриланг.</p></div>`;
 }
@@ -6128,6 +6130,28 @@ async function loadRecoCfg(){
     BZ_RECO_SHARED = m;
   }catch(e){}
 }
+// ---- Бакда олиб бўлмайдиган доимий қолдиқ (насос етмайди) — умумий, app_settings'да сақланади ----
+let BZ_DEAD = {};
+async function loadDeadStock(){
+  try{
+    const { data, error } = await sb.from('app_settings').select('branch,value').eq('key','bz_dead_stock');
+    if(error) return;
+    const m = {}; (data||[]).forEach(r=>{ m[r.branch] = r.value || {}; });
+    BZ_DEAD = m;
+  }catch(e){}
+}
+function bzDead(ftId){ const o = BZ_DEAD[curBranch()]; return (o && Number(o[ftId])) || 0; }
+async function bzSetDead(ftId){
+  if(trainingMode){ toast("🎓 Машқ — ҳеч нарса сақланмади"); return; }
+  const v = prompt(fuelTypeName(ftId)+' — бакда доим қоладиган, насос ололмайдиган қолдиқ (литр):', String(bzDead(ftId)||''));
+  if(v===null) return;
+  const n = parseFloat(String(v).replace(/\s/g,'').replace(',','.'));
+  if(isNaN(n) || n<0){ toast("Рақам киритинг"); return; }
+  const cur = Object.assign({}, BZ_DEAD[curBranch()]||{}); cur[ftId] = n;
+  const { error } = await sb.from('app_settings').upsert({ key:'bz_dead_stock', branch:curBranch(), value:cur, updated_by_name:(state.profile||{}).full_name||null, updated_at:new Date().toISOString() }, { onConflict:'key,branch' });
+  if(error){ toast("Хатолик: "+error.message); return; }
+  BZ_DEAD[curBranch()] = cur; toast("Сақланди ✓"); renderTab();
+}
 function bzRecoBaseline(){
   // Вақт чекловисиз: ёзув бор БАРЧА ойлар (жорий ой ҳам, ўтган ойларнинг ҳаммаси ҳам) —
   // "нормал сотувдан литрига қоладиган" ўртача соф фойда шундан олинади.
@@ -6524,7 +6548,7 @@ async function bzBatchesRefresh(){
   clearTimeout(bzBatchTimer);
   const wrap = document.getElementById('bzBatchesWrap'); if(!wrap) return;
   if(isMegaAuto()){
-    await loadPumpDaily(); await loadRecoCfg();
+    await loadPumpDaily(); await loadRecoCfg(); await loadDeadStock();
     const w2 = document.getElementById('bzBatchesWrap'); if(!w2) return;
     w2.innerHTML = bzBatchesPanelHtml() || '<div class="card"><p class="hint">Ҳозирча партия йўқ.</p></div>';
     bzBatchTimer = setTimeout(bzBatchesRefresh, 60000);
