@@ -2331,6 +2331,7 @@ function afterRenderTab(){
   if(activeTab==='bz_reports'){
     afterRenderBenzinReports();
     bzChecksLoad();
+    bzRepInit();
   }
   if(activeTab==='dashboard'){
     afterRenderDashboard();
@@ -5149,6 +5150,11 @@ function tplBenzinDaily(role){
 function tplBenzinReports(){
   const stock = benzinStockSummary();
   return `
+  <div class="card" id="bzDayCardWrap">
+    <div class="section-title"><h2>📅 Кунлик ҳисобот</h2></div>
+    <div class="field"><input type="date" id="bz_rep_date" max="${todayISO()}" oninput="renderBenzinReportDetail()"></div>
+    <div id="bzRepDetail"></div>
+  </div>
   ${isMegaAuto() ? `<div class="card" id="bzAutoDays"><p class="hint">Юкланмоқда…</p></div>` : ''}
   <div class="card">
     <div class="section-title"><h2>Захира нусха (Excel)</h2></div>
@@ -5160,12 +5166,6 @@ function tplBenzinReports(){
     <p class="hint">Исталган санани танланг — ўша кунги барча қабул қилишлар (бир кунда бир нечта бўлиши мумкин) чиқади. CEO/директор шу ердан тузатиши ва ўчириши мумкин. Бу бўлим операторга кўринмайди.</p>
     <div class="field"><input type="date" id="bd_rep_date" max="${todayISO()}" oninput="renderBenzinDeliveryReportDetail()"></div>
     <div id="bdRepDetail"></div>
-  </div>
-  <div class="card">
-    <h2>Сана бўйича қидириш</h2>
-    <p class="hint">Исталган ўтган кунни танланг — ўша кундаги барча маълумотлар (калонкалар, тўловлар, компанияларга сотилган) тўлиқ чиқади. CEO шу ердан тузатиши ҳам мумкин.</p>
-    <div class="field"><input type="date" id="bz_rep_date" max="${todayISO()}" oninput="renderBenzinReportDetail()"></div>
-    <div id="bzRepDetail"></div>
   </div>
   <div class="card group-income">
     <div class="section-title"><h2>Бензин — ойлик ялпи фойда ҳисоби</h2><input type="month" id="bpl_month" value="${currentMonthKey()}" style="width:auto"></div>
@@ -5208,27 +5208,84 @@ function tplBenzinReports(){
 // андоза — компанияга сотилган бензин ёзуви хато/йўқолиб қолса,
 // CEO энди шу ердан қўлда тузатиши мумкин, SQL'сиз).
 // ============================================================
+function bzRepInit(){
+  const el = document.getElementById('bz_rep_date'); if(!el) return;
+  if(!el.value){ const es = realBenzinEntries().slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))); if(es[0]) el.value = String(es[0].date).slice(0,10); }
+  renderBenzinReportDetail();
+}
+function bzRepGo(date){ const el = document.getElementById('bz_rep_date'); if(el){ el.value = date; renderBenzinReportDetail(); } }
+function bzRepStep(dir){
+  const cur = document.getElementById('bz_rep_date').value;
+  const ds = [...new Set(realBenzinEntries().map(x=>String(x.date).slice(0,10)))].sort();
+  const t = dir<0 ? ds.filter(d=>d<cur).pop() : ds.find(d=>d>cur);
+  if(t) bzRepGo(t); else toast(dir<0?'Олдинги ҳисобот йўқ':'Кейинги ҳисобот йўқ');
+}
 function renderBenzinReportDetail(){
   const date = document.getElementById('bz_rep_date').value;
   const box = document.getElementById('bzRepDetail');
   if(!box) return;
-  if(!date){ box.innerHTML=''; return; }
-  const e = realBenzinEntries().find(x=>x.date===date);
-  if(!e){ box.innerHTML = `<p class="detail-box">Бу санада ҳисобот топилмади.</p>`; return; }
-  const calc = benzinComputeAll()[e.id] || { soldByFuel:{}, revenue:0 };
+  const entries = realBenzinEntries();
+  const allDates = [...new Set(entries.map(x=>String(x.date).slice(0,10)))].sort();
+  const nav = `<div style="display:flex;gap:6px;align-items:center;margin:8px 0">
+      <button class="btn small secondary" onclick="bzRepStep(-1)">◀ Олдинги</button>
+      <button class="btn small secondary" onclick="bzRepStep(1)">Кейинги ▶</button></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${allDates.slice(-10).reverse().map(d=>`<button class="btn small ${d===date?'':'secondary'}" onclick="bzRepGo('${d}')">${d.slice(8)}.${d.slice(5,7)}</button>`).join('')}</div>`;
+  if(!date){ box.innerHTML = nav; return; }
+  const e = entries.find(x=>String(x.date).slice(0,10)===date);
+  if(!e){ box.innerHTML = nav + `<p class="detail-box">Бу санада ҳисобот топилмади.</p>`; return; }
+  const calcAll = benzinComputeAll(), calc = calcAll[e.id] || { soldByFuel:{}, revenue:0 };
+  const adjs = bzAnchorAdj(calcAll);
   const sales = state.benzinCompanySales.filter(s=>s.entry_id===e.id);
   const compName = id => (state.companies.find(c=>c.id===id)||{}).name || '—';
   const canEdit = state.profile.role === 'ceo';
   const canEditFields = canEditEntries();
   const edits = (state.entryEditLog||[]).filter(x=>x.entry_id===e.id && x.station==='benzin');
-  box.innerHTML = `<div class="detail-box">
-    <div><b>${e.date}</b> — Оператор: ${esc(e.operator_name)} ${edits.length?`<span class="pill">✎ ${edits.length} марта тузатилган</span>`:''}</div>
-    <div>Сотилган: ${Object.keys(calc.soldByFuel).map(ftId=>fuelTypeName(ftId)+': '+fmt(calc.soldByFuel[ftId])+' л').join(' · ') || '—'}</div>
-    <div>Сотув суммаси: ${fmt(calc.revenue)} сўм</div>
-    <div>UZCARD: ${fmt(e.uzcard)} · HUMO: ${fmt(e.xumo)} · Нақд: ${fmt(e.naqd)}</div>
-    ${sales.length? '<div>Компанияга сотилган: '+sales.map(s=>compName(s.company_id)+' — '+fmt(s.liters)+' л ('+fuelTypeName(s.fuel_type_id)+') — '+fmt(s.sum)+' сўм').join(', ')+'</div>':'<div class="hint">Компанияга сотув йўқ.</div>'}
-    ${e.izoh? '<div>Изоҳ: '+esc(e.izoh)+'</div>':''}
-    <div style="margin-top:8px">
+  const H = t=>`<div style="font-weight:700;margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--border,#ddd)">${t}</div>`;
+  let sellRows = '';
+  if(e.readings && e.readings._auto){
+    const pd = pumpDayByFuel(date);
+    sellRows = Object.keys(pd.byFuel).map(id=>`<tr><td>${esc(fuelTypeName(id))}</td><td>—</td><td>—</td><td><b>${fmt(pd.byFuel[id].l)}</b></td><td>${pd.byFuel[id].l>0?fmt(Math.round(pd.byFuel[id].s/pd.byFuel[id].l)):'—'}</td><td>${fmt(pd.byFuel[id].s)}</td></tr>`).join('');
+  } else {
+    const prevE = entries.filter(x=>String(x.date).slice(0,10)<date).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+    sellRows = state.dispensers.map(d=>{
+      const r = (e.readings||{})[d.id]; if(r===undefined||r===null) return '';
+      let prev = null; for(const pe of prevE){ const v=(pe.readings||{})[d.id]; if(v!==undefined&&v!==null){ prev=Number(v); break; } }
+      const l = prev===null ? 0 : Number(r)-prev, price = fuelPriceFor(d.fuel_type_id, date);
+      return `<tr><td>${esc(d.name)} <span class="hint">${esc(fuelTypeName(d.fuel_type_id))}</span></td><td>${prev===null?'—':fmt(prev)}</td><td>${fmt(Number(r))}</td><td><b>${fmt(Math.round(l*100)/100)}</b></td><td>${fmt(price)}</td><td>${fmt(Math.round(l*price))}</td></tr>`;
+    }).join('');
+  }
+  const sellTbl = `<div class="table-wrap"><table><thead><tr><th>Колонка / ёқилғи</th><th>Кеча</th><th>Бугун</th><th>Литр</th><th>Нарх</th><th>Сумма</th></tr></thead><tbody>${sellRows||'<tr><td colspan="6" class="empty">Кўрсаткич киритилмаган</td></tr>'}</tbody>
+    <tfoot><tr><td colspan="3"><b>Жами</b></td><td><b>${fmt(Math.round(Object.values(calc.soldByFuel).reduce((a,b)=>a+b,0)))}</b></td><td></td><td><b>${fmt(Math.round(calc.revenue))}</b></td></tr></tfoot></table></div>`;
+  const firmSum = sales.reduce((t,x)=>t+(Number(x.sum)||0),0);
+  const naqd = Number(e.naqd)||0, uz = Number(e.uzkard)||0, hu = Number(e.xumo)||0;
+  const paid = naqd+uz+hu+firmSum, diff = Math.round(paid - calc.revenue);
+  const payTbl = `<div class="table-wrap"><table><tbody>
+    <tr><td>💵 Нақд</td><td style="text-align:right"><b>${fmt(naqd)}</b></td></tr>
+    <tr><td>💳 UZCARD</td><td style="text-align:right"><b>${fmt(uz)}</b></td></tr>
+    <tr><td>💳 HUMO</td><td style="text-align:right"><b>${fmt(hu)}</b></td></tr>
+    <tr><td>🏢 Фирмалар (қарзга/ўтказма)</td><td style="text-align:right"><b>${fmt(firmSum)}</b></td></tr>
+    <tr><td><b>Жами тушум</b></td><td style="text-align:right"><b>${fmt(paid)}</b></td></tr>
+    <tr><td>Сотув суммаси (литр × нарх)</td><td style="text-align:right">${fmt(Math.round(calc.revenue))}</td></tr>
+    <tr class="${Math.abs(diff)>1000?'bad-text':'good-text'}"><td><b>${Math.abs(diff)>1000?'⚠ Фарқ':'✓ Тўғри келди'}</b></td><td style="text-align:right"><b>${diff>0?'+':''}${fmt(diff)}</b></td></tr>
+  </tbody></table></div>${Math.abs(diff)>1000?`<p class="hint">Тушум сотув суммасидан ${diff>0?'ортиқ':'кам'}. Нақд/карта/фирма ёки колонка кўрсаткичини қоғоздан текширинг.</p>`:''}`;
+  const firmTbl = sales.length ? `<div class="table-wrap"><table><thead><tr><th>Фирма</th><th>Ёқилғи</th><th>Литр</th><th>Сумма</th></tr></thead><tbody>${sales.map(s=>`<tr><td>${esc(compName(s.company_id))}</td><td>${esc(fuelTypeName(s.fuel_type_id))}</td><td>${fmt(s.liters)}</td><td>${fmt(s.sum)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">Фирмаларга сотув йўқ.</p>';
+  const dels = (state.benzinDeliveries||[]).filter(d=>String(d.date).slice(0,10)===date);
+  const delTbl = dels.length ? `<div class="table-wrap"><table><thead><tr><th>ТТН</th><th>Ёқилғи</th><th>Литр</th><th>Сумма</th><th>Берувчи</th></tr></thead><tbody>${dels.map(d=>`<tr><td>${esc(d.ttn_number||'—')}${d.owner_name?` <span class="pill">${esc(d.owner_name)}</span>`:''}</td><td>${esc(fuelTypeName(d.fuel_type_id))}</td><td><b>${fmt(d.liters)}</b></td><td>${fmt(Math.round(d.total_sum||0))}</td><td class="hint">${esc(d.supplier_name||'')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">Бу куни бензин келмаган.</p>';
+  const stRows = bzStockFuels().map(ft=>{
+    const end = bzStockEndOfDay(ft.id, date, calcAll, adjs), mv = bzDayMove(date, calcAll)[ft.id] || {rec:0,sold:0};
+    const start = end - mv.rec + mv.sold;
+    return `<tr><td>${esc(ft.name)}</td><td>${fmt(Math.round(start))}</td><td>+${fmt(Math.round(mv.rec))}</td><td>−${fmt(Math.round(mv.sold))}</td><td><b class="${end<-50?'bad-text':''}">${fmt(Math.round(end))}</b></td></tr>`;
+  }).join('');
+  const stTbl = `<div class="table-wrap"><table><thead><tr><th>Ёқилғи</th><th>Кун боши</th><th>Келди</th><th>Сотилди</th><th>Кун охири</th></tr></thead><tbody>${stRows||'<tr><td colspan="5" class="empty">—</td></tr>'}</tbody></table></div>`;
+  box.innerHTML = nav + `<div class="detail-box">
+    <div style="font-size:18px"><b>${esc(date)}</b> <span class="hint">· Оператор: ${esc(e.operator_name||'—')}</span> ${edits.length?`<span class="pill">✎ ${edits.length} марта тузатилган</span>`:''}</div>
+    ${H('⛽ Сотув (колонкалар бўйича)')}${sellTbl}
+    ${H('💰 Пул қаердан келди')}${payTbl}
+    ${H('🏢 Фирмаларга сотилган')}${firmTbl}
+    ${H('🚚 Бензин келиши (ТТН)')}${delTbl}
+    ${H('🛢 Идишдаги қолдиқ (литр)')}${stTbl}
+    ${e.izoh? H('📝 Изоҳ')+'<div>'+esc(e.izoh)+'</div>':''}
+    <div style="margin-top:12px">
       ${canEditFields? `<button class="btn small" onclick="startEditBenzinEntry('${e.id}')">Таҳрирлаш</button>`:''}
       ${canEdit? `<button class="btn danger small" onclick="deleteBenzinEntry('${e.id}')">Бу ҳисоботни ўчириш</button>`:''}
     </div>
@@ -5240,7 +5297,7 @@ function renderBenzinReportDetail(){
   </div>`;
 }
 const BENZIN_EDIT_FIELDS = [
-  ['uzcard','UZCARD'], ['xumo','HUMO'], ['naqd','Нақд'], ['izoh','Изоҳ']
+  ['uzkard','UZCARD'], ['xumo','HUMO'], ['naqd','Нақд'], ['izoh','Изоҳ']
 ];
 function benzinEditCompanyOptsHtml(selectedId){
   return companiesForStation('benzin').slice().sort((a,b)=>a.name.localeCompare(b.name))
