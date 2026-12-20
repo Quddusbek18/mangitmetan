@@ -1144,8 +1144,26 @@ async function afterLogin(session){
 // жим-житлик билан йўқолади (деливериларда худди шундай бўлган).
 async function fetchAllRows(table, selectStr, orderCol){
   const pageSize = 1000;
-  let all = [];
-  let from = 0;
+  // 1-сахифа + умумий сони; қолган сахифалар БИРВАРАКАЙИГА (параллел) юкланади — тезроқ
+  let q0 = sb.from(table).select(selectStr, {count:'exact'}).range(0, pageSize-1);
+  if(orderCol) q0 = q0.order(orderCol, {ascending:true});
+  const r0 = await q0;
+  if(r0.error) throw r0.error;
+  let all = r0.data || [];
+  const total = r0.count;
+  if(all.length < pageSize) return all;
+  if(typeof total === 'number'){
+    const jobs = [];
+    for(let from = pageSize; from < total; from += pageSize){
+      let q = sb.from(table).select(selectStr).range(from, from+pageSize-1);
+      if(orderCol) q = q.order(orderCol, {ascending:true});
+      jobs.push(q);
+    }
+    const parts = await Promise.all(jobs);
+    for(const p of parts){ if(p.error) throw p.error; all = all.concat(p.data || []); }
+    return all;
+  }
+  let from = pageSize;
   while(true){
     let q = sb.from(table).select(selectStr).range(from, from+pageSize-1);
     if(orderCol) q = q.order(orderCol, {ascending:true});
@@ -1206,13 +1224,11 @@ async function loadAll(){
   state.entryEditLog = entryEditLog.data || [];
   state.bankTx = bankTx.data || [];
   state.projectNotes = projectNotes.data || [];
-  await loadPumpDaily();
-  await loadStockChecks();
-  await loadRecoCfg(); await loadDeadStock();
+  // Бир-бирига боғлиқ бўлмаган юклашлар бир вақтда (аввал кетма-кет эди — секин)
+  await Promise.all([loadPumpDaily(), loadStockChecks(), loadRecoCfg(), loadDeadStock(), loadFillsData()]);
   state.raw = {}; BRANCH_SCOPED.concat(BRANCH_SCOPED_SETTINGS,['deliveries','benzinCompanySales','employeeSalaries','prepayments']).forEach(k=>{ state.raw[k] = state[k] || []; });
   if(!state.branch) initBranch();
   applyBranchScope();
-  await loadFillsData();
   saveStateCache();
 }
 // Интернет бўлган пайтда юкланган маълумотни телефонда сақлаб қўяди —
