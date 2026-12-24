@@ -4638,7 +4638,7 @@ function bzAnchorAdj(calc){
     const L = (a.soldAt===undefined || a.soldAt===null) ? soldD : Math.min(Number(a.soldAt)||0, soldD);
     let recAfter = 0;
     (state.benzinDeliveries||[]).forEach(d=>{
-      if(d.fuel_type_id===f && String(d.date).slice(0,10)===a.date && a.at && d.created_at && d.created_at > a.at) recAfter += Number(d.liters)||0;
+      if(d.fuel_type_id===f && String(d.date).slice(0,10)===a.date && a.at && (d.received_at||d.created_at) && (d.received_at||d.created_at) > a.at) recAfter += Number(d.liters)||0;
     });
     const recBefore = st.rec - recAfter;
     out[f] = { date: a.date, adj: a.measured - (recBefore - (prev.sold + L)) };
@@ -5170,6 +5170,7 @@ function tplBenzinDaily(role){
     <p class="hint">Ёқилғи келган ҳар сафар шу ерга киритинг — накладнойнинг расмини ҳам юкланг.</p>
     <div class="row">
       <div class="field"><label>Сана</label><input type="date" id="bd_date" value="${todayISO()}" oninput="benzinRecoUpdate()"></div>
+      <div class="field"><label>Қабул вақти (соат)</label><input type="time" id="bd_time" value="${new Date().toTimeString().slice(0,5)}"></div>
       <div class="field"><label>Ёқилғи тури</label><select id="bd_fuel" onchange="benzinTonsToLiters()">${state.fuelTypes.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>
       <div class="field"><label>ТТН рақами</label><input type="text" id="bd_ttn" placeholder="масалан 0001234"></div>
     </div>
@@ -6384,6 +6385,7 @@ function bzBatchState(){
       const liters = Number(d.liters)||0, sum = Number(d.total_sum)||0;
       (byFuel[d.fuel_type_id] = byFuel[d.fuel_type_id] || []).push({
         id:d.id, date:d.date, ttn:d.ttn_number||'', liters, remaining:liters,
+        time: d.received_at ? new Date(d.received_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tashkent'}) : '',
         freight: Number(d.freight_sum)||0, extra: (liters>0 ? (Number(d.freight_sum)||0)/liters : 0),
         cost: (sum>0 && liters>0) ? sum/liters : null });
     });
@@ -6794,7 +6796,7 @@ function bzBatchesPanelHtml(){
       }
       const pct = Math.max(2, Math.round(b.remaining/b.liters*100));
       cards += `<div class="batch-card${idx===0?' now':''}">
-        <div class="batch-top"><span class="batch-tag">${idx===0?'Ҳозир сотилмоқда':'Навбатда'}</span><span class="hint">${esc(b.date)} · ТТН ${esc(b.ttn||'—')}</span></div>
+        <div class="batch-top"><span class="batch-tag">${idx===0?'Ҳозир сотилмоқда':'Навбатда'}</span><span class="hint">${esc(b.date)}${b.time?' '+esc(b.time):''} · ТТН ${esc(b.ttn||'—')}</span></div>
         <div class="batch-bar"><i style="width:${pct}%"></i></div>
         <div class="pl-row"><span>Қолган</span><span><b>${fmt(Math.round(b.remaining))}</b> / ${fmt(b.liters)} л</span></div>
         <div class="pl-row"><span>🚛 Бензовоз пули</span><span>${b.freight>0 ? fmt(b.freight)+' сўм · '+fmt(Math.round(b.extra))+' сўм/л' : '<span class="bad-text">киритилмаган</span>'} ${role==='ceo' ? `<button class="link-btn" onclick="bzBatchFreight('${b.id}')">${b.freight>0?'ўзгартириш':'киритиш'}</button>` : ''}</span></div>
@@ -6956,6 +6958,7 @@ async function addBenzinDelivery(){
       ...branchField(),
       date, fuel_type_id: fuelId, liters, tons, total_sum: totalSum,
       ...(bzFreightCalc().sum>0 ? { freight_sum: bzFreightCalc().sum } : {}),
+      received_at: date+'T'+((document.getElementById('bd_time')||{}).value||'12:00')+':00+05:00',
       ttn_number: document.getElementById('bd_ttn').value.trim() || null,
       supplier_name: document.getElementById('bd_supplier').value.trim() || null,
       contract_no: document.getElementById('bd_contract').value.trim() || null,
