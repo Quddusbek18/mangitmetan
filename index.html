@@ -528,7 +528,7 @@ function injectVirtualBenzin(){
   if(!(branchesOn() && curBranch()==='mega')) return;
   const have = new Set(state.benzinEntries.map(e=>e.date));
   const days = [...new Set((state.pumpDaily||[]).map(r=>String(r.day).slice(0,10)))];
-  const virt = days.filter(d=>!have.has(d)).map(d=>({ id:'auto-'+d, date:d, readings:{_auto:true}, naqd:0, uzkard:0, xumo:0, operator_name:'Авто (колонка тизими)', virtual:true, branch:'mega' }));
+  const virt = days.filter(d=>{ if(have.has(d)) return false; const covered = state.benzinEntries.some(en=>en.readings && en.readings._days && en.readings._days[d]); if(!covered) return true; const rem = pumpDayByFuel(d); return rem.totalL >= 1 || rem.totalS >= 1000; }).map(d=>({ id:'auto-'+d, date:d, readings:{_auto:true}, naqd:0, uzkard:0, xumo:0, operator_name:'Авто (колонка тизими)', virtual:true, branch:'mega' }));
   if(!virt.length) return;
   state.benzinEntries = state.benzinEntries.concat(virt).sort((a,b)=> a.date < b.date ? 1 : (a.date > b.date ? -1 : 0));
 }
@@ -4523,9 +4523,18 @@ function pumpFuelId(product){
 const PUMP_TOL = 2; // литр: ҳисоблагич яхлитлаш фарқи
 function pumpDayByFuel(date){
   const out = { byFuel:{}, unmapped:[], totalL:0, totalS:0, n:0 };
+  // Давр (_days) билан киритилган ҳисоботлар шу кундан олган улуши — қолганигина "кун қолдиғи"
+  const sub = {};
+  (state.benzinEntries||[]).forEach(en=>{
+    if(en.virtual) return;
+    const d = en.readings && en.readings._days && en.readings._days[date]; if(!d) return;
+    Object.keys(d).forEach(pr=>{ const k = pumpNorm(pr); const o = sub[k] = sub[k] || [0,0]; o[0] += Number(d[pr][0])||0; o[1] += Number(d[pr][1])||0; });
+  });
   (state.pumpDaily||[]).forEach(r=>{
     if(String(r.day).slice(0,10)!==date) return;
-    const l = Number(r.litr)||0, sm = Number(r.summa)||0;
+    let l = Number(r.litr)||0, sm = Number(r.summa)||0;
+    const k = pumpNorm(r.product);
+    if(sub[k]){ l = Math.max(0, l - sub[k][0]); sm = Math.max(0, sm - sub[k][1]); delete sub[k]; }
     out.totalL += l; out.totalS += sm; out.n += Number(r.soni)||0;
     const id = pumpFuelId(r.product);
     if(!id){ out.unmapped.push(r.product||'—'); return; }
@@ -4533,6 +4542,33 @@ function pumpDayByFuel(date){
     o.l += l; o.s += sm;
   });
   return out;
+}
+// Давр бўйича ({кун:{маҳсулот:[литр,сумма]}}) ёқилғига жамлаш
+function aggPumpDays(days){
+  const out = { byFuel:{}, unmapped:[], totalL:0, totalS:0, n:0 };
+  Object.keys(days||{}).forEach(day=>Object.keys(days[day]).forEach(pr=>{
+    const l = Number(days[day][pr][0])||0, sm = Number(days[day][pr][1])||0;
+    out.totalL += l; out.totalS += sm;
+    const id = pumpFuelId(pr);
+    if(!id){ out.unmapped.push(pr||'—'); return; }
+    const o = out.byFuel[id] = out.byFuel[id] || {l:0, s:0};
+    o.l += l; o.s += sm;
+  }));
+  return out;
+}
+// Ҳисобот давр билан киритилган бўлса — давр бўйича; акс ҳолда шу кун бўйича
+function entryPump(e){ return (e.readings && e.readings._days) ? aggPumpDays(e.readings._days) : pumpDayByFuel(e.date); }
+// pump_sales (ҳар бир қуйиш) дан [from,to) давр бўйича: {кун:{маҳсулот:[литр,сумма]}}
+async function bzPumpRange(from, to){
+  const days = {}; let off = 0;
+  for(;;){
+    const { data, error } = await sb.from('pump_sales').select('sold_at,product,liters,amount').eq('branch','mega').gte('sold_at', from).lt('sold_at', to).order('sold_at').range(off, off+999);
+    if(error) throw error;
+    (data||[]).forEach(r=>{ const day = String(r.sold_at).slice(0,10), pr = r.product||'—'; const dd = days[day] = days[day] || {}; const o = dd[pr] = dd[pr] || [0,0]; o[0] += Number(r.liters)||0; o[1] += Number(r.amount)||0; });
+    if(!data || data.length<1000) break; off += 1000; if(off>80000) break;
+  }
+  Object.keys(days).forEach(d=>Object.keys(days[d]).forEach(pr=>{ days[d][pr] = [Math.round(days[d][pr][0]*1000)/1000, Math.round(days[d][pr][1])]; }));
+  return days;
 }
 function isMegaAuto(){ return branchesOn() && curBranch()==='mega'; }
 function benzinComputeAll(){
@@ -4543,7 +4579,7 @@ function benzinComputeAll(){
     const soldByFuel = {};
     let revenue = 0;
     if(e.readings && e.readings._auto){
-      const pd = pumpDayByFuel(e.date);
+      const pd = entryPump(e);
       Object.keys(pd.byFuel).forEach(id=>{ soldByFuel[id] = pd.byFuel[id].l; });
       revenue = pd.totalS;
       result[e.id] = { soldByFuel, revenue, auto:true };
@@ -5307,7 +5343,7 @@ function renderBenzinReportDetail(){
   const H = t=>`<div style="font-weight:700;margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--border,#ddd)">${t}</div>`;
   let sellRows = '';
   if(e.readings && e.readings._auto){
-    const pd = pumpDayByFuel(date);
+    const pd = entryPump(e);
     sellRows = Object.keys(pd.byFuel).map(id=>`<tr><td>${esc(fuelTypeName(id))}</td><td>—</td><td>—</td><td><b>${fmt(pd.byFuel[id].l)}</b></td><td>${pd.byFuel[id].l>0?fmt(Math.round(pd.byFuel[id].s/pd.byFuel[id].l)):'—'}</td><td>${fmt(pd.byFuel[id].s)}</td></tr>`).join('');
   } else {
     const prevE = entries.filter(x=>String(x.date).slice(0,10)<date).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
@@ -5735,23 +5771,62 @@ function afterRenderBenzinDaily(){
   benzinPending = { sales: [] };
   renderBenzinSalesGrid();
   document.querySelectorAll('#bzDispenserFields input').forEach(inp=>inp.addEventListener('input', recalcBenzinPreview));
+  window._bzPer = null; window._bzPerDate = null;
   if(isMegaAuto()){ bzStockRender(); bzAutoRender(); loadPumpDaily().then(()=>{ if(activeTab==='bz_daily'){ bzStockRender(); bzAutoRender(); } }); }
   recalcBenzinPreview();
 }
-// Мега: танланган кун учун колонка тизимидан келган сотув (кўрсаткич киритилмайди).
-function bzAutoRender(){
+// ---- Мега: ҳисобот ДАВРИ (бошланиш → тугаш вақти). Қоғоз ҳисобот кун бўйича эмас, смена/бензин тугаши бўйича ёпилади ----
+function bzNowTk(){ return new Date(Date.now()+5*3600*1000).toISOString().slice(0,16); }
+function bzPerDefaultFrom(date){
+  let last = '';
+  realBenzinEntries().forEach(e=>{ const t = e.readings && e.readings._to; if(t && t>last) last = t; });
+  return (last && last.slice(0,10) <= date) ? last : date+'T00:00';
+}
+let _bzPerTimer = null;
+function bzPerChanged(src){
+  const f = (document.getElementById('bz_from')||{}).value, t = (document.getElementById('bz_to')||{}).value;
+  if(src==='to' && t){ const d = document.getElementById('bz_date'); if(d && d.value!==t.slice(0,10)){ d.value = t.slice(0,10); window._bzPerDate = d.value; updateEntryDateWarning('benzin'); } }
+  window._bzPer = { from:f, to:t, ready:false, key:f+'|'+t };
+  clearTimeout(_bzPerTimer); _bzPerTimer = setTimeout(bzPerLoad, 500);
+  const st = document.getElementById('bz_per_status'); if(st) st.textContent = 'Ҳисобланмоқда…';
+}
+async function bzPerLoad(){
+  const per = window._bzPer; if(!per || !per.from || !per.to) return;
+  if(per.to <= per.from){ const st = document.getElementById('bz_per_status'); if(st) st.innerHTML = '<span class="bad-text">Тугаш вақти бошланишдан кейин бўлиши керак</span>'; return; }
+  const key = per.key;
+  try{
+    const days = await bzPumpRange(per.from, per.to);
+    if(!window._bzPer || window._bzPer.key!==key) return;
+    window._bzPer = { from:per.from, to:per.to, days, agg:aggPumpDays(days), ready:true, key };
+    bzAutoRender(true); recalcBenzinPreview();
+  }catch(e){ const st = document.getElementById('bz_per_status'); if(st) st.innerHTML = '<span class="bad-text">Хатолик: '+esc(e.message||String(e))+'</span>'; }
+}
+function bzFormPump(date){ const per = window._bzPer; return (per && per.ready && per.agg) ? per.agg : pumpDayByFuel(date); }
+// Мега: танланган давр учун колонка тизимидан келган сотув (кўрсаткич киритилмайди).
+function bzAutoRender(keep){
   const box = document.getElementById('bzAutoCard'); if(!box) return;
   const date = (document.getElementById('bz_date')||{}).value || todayISO();
-  const pd = pumpDayByFuel(date);
+  if(!keep && window._bzPerDate!==date){ window._bzPerDate = date; window._bzPer = null; }
+  const fE = document.getElementById('bz_from'), tE = document.getElementById('bz_to');
+  let fromV = (window._bzPer && window._bzPer.from) || (fE && fE.value) || bzPerDefaultFrom(date);
+  let toV = (window._bzPer && window._bzPer.to) || (tE && tE.value) || (date===todayISO() ? bzNowTk() : date+'T23:59');
+  const needLoad = !window._bzPer || !window._bzPer.ready;
+  if(!window._bzPer){ window._bzPer = { from:fromV, to:toV, ready:false, key:fromV+'|'+toV }; }
+  const pd = bzFormPump(date);
   const rows = Object.keys(pd.byFuel).map(id=>`<div class="review-row"><span class="k">${esc(fuelTypeName(id))}</span><span><b>${fmt(pd.byFuel[id].l)} л</b> · ${fmt(pd.byFuel[id].s)} сўм</span></div>`).join('');
-  const isToday = date===todayISO();
   box.innerHTML = `<div class="section-title"><h2>Колонка тизимидан (автоматик)</h2></div>
-    <p class="hint">Калонка кўрсаткичларини киритиш керак эмас — сотув Мега компьютеридан ўзи келади.</p>
-    ${rows || `<p class="hint" style="color:#D9534F">Бу сана учун колонка тизимидан сотув топилмади.</p>`}
-    ${pd.unmapped.length ? `<div class="review-warn">⚠ Ёқилғи тури топилмади: ${esc([...new Set(pd.unmapped)].join(', '))}. Созламаларда шу номли ёқилғи турини қўшинг.</div>`:''}
-    ${isToday ? `<div class="review-warn" style="margin-top:8px">ℹ Бугунги кун ҳали тугамаган. «Нақд» шу пайтдаги сотувдан ҳисобланади — ҳисоботни кун охирида юборинг.</div>`:''}`;
+    <p class="hint">Қоғоз ҳисобот қайси вақтдан қайси вақтгача бўлса — шуни ёзинг. Сотув шу давр бўйича олинади (бир неча кун бўлиши ҳам мумкин).</p>
+    <div class="row">
+      <div class="field"><label>Давр боши</label><input type="datetime-local" id="bz_from" value="${esc(fromV)}" onchange="bzPerChanged('from')"></div>
+      <div class="field"><label>Давр охири (ҳисобот вақти)</label><input type="datetime-local" id="bz_to" value="${esc(toV)}" onchange="bzPerChanged('to')"></div>
+    </div>
+    <p class="hint" id="bz_per_status">${window._bzPer.ready ? 'Давр: '+esc(fromV.replace('T',' '))+' → '+esc(toV.replace('T',' ')) : 'Ҳисобланмоқда…'}</p>
+    ${rows || `<p class="hint" style="color:#D9534F">${window._bzPer.ready ? 'Бу давр учун колонка тизимидан сотув топилмади.' : ''}</p>`}
+    ${pd.unmapped.length ? `<div class="review-warn">⚠ Ёқилғи тури топилмади: ${esc([...new Set(pd.unmapped)].join(', '))}. Созламаларда шу номли ёқилғи турини қўшинг.</div>`:''}`;
+  if(needLoad) bzPerLoad();
   // Компанияларга сотилган — "Компанияга қуйиш" бўлимида белгиланганлардан
-  const marks = (state.pumpMarks||[]).filter(m=>String(m.sold_at).slice(0,10)===date);
+  const _pr = window._bzPer;
+  const marks = (state.pumpMarks||[]).filter(m=>{ const t = String(m.sold_at).replace(' ','T').slice(0,16); return (_pr && _pr.from && _pr.to) ? (t>=_pr.from && t<_pr.to) : t.slice(0,10)===date; });
   const agg = {};
   marks.forEach(m=>{
     const ftId = pumpFuelId(m.product);
@@ -5962,7 +6037,7 @@ function recalcBenzinPreview(){
   const soldByFuel = {};
   let ok = true;
   if(isMegaAuto()){
-    const pd = pumpDayByFuel(date);
+    const pd = bzFormPump(date);
     const salesSum0 = benzinPending.sales.reduce((s,x)=>s+x.sum,0);
     const uz = parseFloat(document.getElementById('bz_uzkard').value)||0;
     const xu = parseFloat(document.getElementById('bz_xumo').value)||0;
@@ -6087,10 +6162,12 @@ function collectBenzinForm(){
   let ok = true;
   let soldByFuel = {}, revenue = 0;
   if(isMegaAuto()){
-    const pd = pumpDayByFuel(date);
-    if(!pd.totalL){ toast("Бу сана учун колонка тизимидан сотув топилмади"); return null; }
+    const per = window._bzPer;
+    if(!per || !per.ready || !per.agg){ toast("Давр ҳисобланмоқда — бироз кутиб, қайта босинг"); return null; }
+    const pd = per.agg;
+    if(!pd.totalL){ toast("Бу давр учун колонка тизимидан сотув топилмади"); return null; }
     if(pd.unmapped.length){ toast("Ёқилғи тури топилмади: "+[...new Set(pd.unmapped)].join(', ')+" — Созламаларда қўшинг"); return null; }
-    readings._auto = true;
+    readings._auto = true; readings._from = per.from; readings._to = per.to; readings._days = per.days;
     Object.keys(pd.byFuel).forEach(id=>{ soldByFuel[id] = pd.byFuel[id].l; });
     revenue = pd.totalS;
   } else {
