@@ -4633,7 +4633,12 @@ async function loadStockChecks(){
 function bzStockAt(ftId, date, calc){
   calc = calc || benzinComputeAll();
   let sold = 0;
-  (state.benzinEntries||[]).forEach(e=>{ if(e.date<=date && calc[e.id] && calc[e.id].soldByFuel[ftId]) sold += calc[e.id].soldByFuel[ftId]; });
+  (state.benzinEntries||[]).forEach(e=>{
+    if(!calc[e.id]) return;
+    const bd = bzEntrySoldByDay(e);
+    if(bd){ Object.keys(bd).forEach(day=>{ if(day<=date && bd[day][ftId]) sold += bd[day][ftId]; }); return; }
+    if(e.date<=date && calc[e.id].soldByFuel[ftId]) sold += calc[e.id].soldByFuel[ftId];
+  });
   let rec = 0;
   (state.benzinDeliveries||[]).forEach(d=>{ if(d.fuel_type_id===ftId && d.date<=date) rec += Number(d.liters)||0; });
   return { rec, sold, book: rec - sold };
@@ -4757,7 +4762,23 @@ function bzStockFuels(){
 function bzDayMove(date, calc){
   const out = {};
   (state.benzinDeliveries||[]).forEach(d=>{ if(String(d.date).slice(0,10)===date){ const o = out[d.fuel_type_id] = out[d.fuel_type_id] || {rec:0,sold:0}; o.rec += Number(d.liters)||0; } });
-  (state.benzinEntries||[]).forEach(e=>{ if(String(e.date).slice(0,10)===date && calc[e.id]) Object.keys(calc[e.id].soldByFuel).forEach(f=>{ const o = out[f] = out[f] || {rec:0,sold:0}; o.sold += calc[e.id].soldByFuel[f]||0; }); });
+  (state.benzinEntries||[]).forEach(e=>{
+    if(!calc[e.id]) return;
+    const bd = bzEntrySoldByDay(e);
+    if(bd){ const dd = bd[date]; if(dd) Object.keys(dd).forEach(f=>{ const o = out[f] = out[f] || {rec:0,sold:0}; o.sold += dd[f]||0; }); return; }
+    if(String(e.date).slice(0,10)===date) Object.keys(calc[e.id].soldByFuel).forEach(f=>{ const o = out[f] = out[f] || {rec:0,sold:0}; o.sold += calc[e.id].soldByFuel[f]||0; });
+  });
+  return out;
+}
+// Давр (_days) билан киритилган ҳисобот сотувини КУНЛАРГА ажратади ({кун:{ёқилғи:литр}}), ҳисобот санасига эмас.
+// Акс ҳолда 24–26.12 давр ҳисоботи ҳаммасини 26.12 га ёзиб, ундан олдинги кун қолдиқлари нотўғри чиқади.
+function bzEntrySoldByDay(e){
+  const dd = e && e.readings && e.readings._days; if(!dd) return null;
+  const out = {};
+  Object.keys(dd).forEach(day=>{
+    const o = out[day] = {};
+    Object.keys(dd[day]||{}).forEach(pr=>{ const id = pumpFuelId(pr); if(!id) return; o[id] = (o[id]||0) + (Number(dd[day][pr][0])||0); });
+  });
   return out;
 }
 function bzStockEndOfDay(ftId, date, calc, adjs){
