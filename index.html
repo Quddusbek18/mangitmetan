@@ -6784,6 +6784,8 @@ function bzhPickMin(m){ bzhSel.m = (bzhSel.m===m) ? null : m; bzhRedraw(); }
 function bzhPickNz(n){ bzhSel.nz = (String(bzhSel.nz)===String(n)) ? null : n; bzhSel.m=null; bzhRedraw(); }
 function bzhBack(step){ if(step<=1) bzhSel={h:null,m:null,nz:null}; else if(step===2) bzhSel.m=null; bzhRedraw(); }
 function bzhRedraw(){ if(window._bzhRows) bzHourlyRender(window._bzhRows, window._bzhAgent); }
+function bzhNarrow(){ return (document.documentElement.clientWidth||window.innerWidth||800) < 600; }
+(function(){ let was = null; window.addEventListener('resize', ()=>{ const n = bzhNarrow(); if(was!==null && n!==was && window._bzhRows && typeof activeTab!=='undefined' && activeTab==='bz_hourly') bzhRedraw(); was = n; }); was = bzhNarrow(); })();
 function bzhNice(max){ // chiroyli yuqori chegara va qadam
   if(max<=0) return {top:10, step:5};
   const raw = max/4, pow = Math.pow(10, Math.floor(Math.log10(raw))), f = raw/pow;
@@ -6796,18 +6798,25 @@ function bzhStyle(){
   @keyframes bzhFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   .bzh-grow{transform-box:fill-box;transform-origin:50% 100%;animation:bzhGrow .55s cubic-bezier(.2,.8,.2,1) both}
   .bzh-fade{animation:bzhFade .35s ease-out both}
+  @keyframes bzhW{from{width:0}}.bzh-wgrow{animation:bzhW .6s cubic-bezier(.2,.8,.2,1) both}
   .bzh-hit{fill:transparent;cursor:pointer}.bzh-hit:hover{fill:rgba(47,111,235,.09)}
   .bzh-step{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;font-size:13px;border:1px solid #D5DEEB;background:#fff;color:#64748B;cursor:pointer}
   .bzh-step b{display:inline-flex;width:22px;height:22px;border-radius:50%;align-items:center;justify-content:center;background:#E2E8F0;color:#475569;font-size:12px}
   .bzh-step.on{border-color:#2F6FEB;color:#1E3A8A;background:#EEF4FF;font-weight:600}.bzh-step.on b{background:#2F6FEB;color:#fff}
   .bzh-step.done b{background:#10B981;color:#fff}
-  .bzh-kpi{flex:1;min-width:110px;padding:10px 12px;border-radius:12px;background:#F5F8FD;border:1px solid #E3EAF5}
+  .bzh-kpi{box-sizing:border-box;flex:1;min-width:110px;padding:10px 12px;border-radius:12px;background:#F5F8FD;border:1px solid #E3EAF5}
   .bzh-kpi .v{font-size:20px;font-weight:700;color:#0F2A5C;line-height:1.15}.bzh-kpi .l{font-size:12px;color:#64748B;margin-bottom:2px}
   .bzh-chip{border:1px solid #CBD5E1;background:#fff;border-radius:999px;padding:4px 14px;font-size:13px;cursor:pointer}
   .bzh-chip.on{background:#2F6FEB;border-color:#2F6FEB;color:#fff;font-weight:600}
   .bzh-tbl{width:100%;border-collapse:collapse;font-size:13px}.bzh-tbl th{position:sticky;top:0;background:#F1F5FB;text-align:left;padding:6px 8px;font-weight:600;color:#475569;font-size:12px}
   .bzh-tbl td{padding:5px 8px;border-bottom:1px solid #EEF2F8}.bzh-tbl tr:hover td{background:#F8FAFF}
   .bzh-pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:1px 9px 1px 7px;font-size:12px;font-weight:600;color:#fff}
+  @media (max-width:599px){
+    .bzh-step{font-size:14px;padding:7px 12px 7px 7px}.bzh-kpi{min-width:calc(50% - 6px)}.bzh-kpi .v{font-size:22px}.bzh-kpi .l{font-size:13px}
+    .bzh-chip{font-size:15px;padding:8px 18px}.bzh-tbl{font-size:15px}.bzh-tbl td{padding:9px 5px}.bzh-tbl th{font-size:12px;padding:6px 5px}.bzh-pill{font-size:13px}
+  }
+  .bzh-row{display:grid;grid-template-columns:50px 1fr 84px;gap:10px;align-items:center;padding:7px 8px;margin:3px 0;border-radius:12px;cursor:pointer;border:2px solid transparent}
+  .bzh-row:active{background:#EEF4FF}.bzh-row.on{border-color:#2F6FEB;background:#F3F7FF}.bzh-row.dim{opacity:.45}
   @media (prefers-reduced-motion:reduce){.bzh-grow,.bzh-fade{animation:none}}
   </style>`;
 }
@@ -6850,14 +6859,26 @@ function bzhChartCard(rows, prods, byH, h0, h1){
     const tip = o ? `${lab}:00 — ${bzhLit(o.tl)} л · ${fmt(o.s)} сўм · ${o.n} та қуйиш` : `${lab}:00 — сотув бўлмаган`;
     g += `<rect class="bzh-hit" x="${cx-slot/2}" y="${pt-6}" width="${slot}" height="${ih+H-pt-ih-0}" rx="8" onclick="bzhPickHour(${h})"><title>${tip}</title></rect>`;
   }
-  const legend = prods.map(p=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><i style="width:11px;height:11px;border-radius:3px;background:${bzhColor(p)}"></i>${esc(p)}</span>`).join('');
+  const narrow = bzhNarrow();
+  let rowsHtml = '';
+  if(narrow){
+    for(let h=h0; h<=h1; h++){
+      const o=byH[h], sel=bzhSel.h===h, dim=bzhSel.h!==null && !sel;
+      const seg = o ? prods.filter(p=>o.l[p]).map(p=>`<span style="display:block;height:100%;width:${(o.l[p]/maxL*100).toFixed(2)}%;background:${bzhColor(p)}"></span>`).join('') : '';
+      rowsHtml += `<div class="bzh-row ${sel?'on':''} ${dim?'dim':''}" onclick="bzhPickHour(${h})">
+        <span style="font-size:16px;font-weight:${sel?700:600};color:#1E3A8A">${String(h).padStart(2,'0')}:00</span>
+        <div style="display:flex;height:26px;border-radius:8px;overflow:hidden;background:#EEF2F8"><div class="${animate?'bzh-wgrow':''}" style="display:flex;height:100%;width:${o?100:0}%;${animate?'animation-delay:'+((h-h0)*30)+'ms':''}">${seg}</div></div>
+        <span style="font-size:16px;text-align:right"><b>${o?bzhLit(o.tl):'0'}</b> <span style="font-size:12px;color:#64748B">л</span></span></div>`;
+    }
+  }
+  const legend = prods.map(p=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:${narrow?15:13}px"><i style="width:11px;height:11px;border-radius:3px;background:${bzhColor(p)}"></i>${esc(p)}</span>`).join('');
   const peakTxt = peak!==null ? `<div class="bzh-kpi" style="flex:2"><div class="l">Энг гавжум соат</div><div class="v">${String(peak).padStart(2,'0')}:00 · ${bzhLit(byH[peak].tl)} л</div><div class="l" style="margin:2px 0 0">${byH[peak].n} та қуйиш</div></div>` : '';
   return `<div class="card">${bzhStyle()}
     <h3 style="margin:0 0 4px">Соатлар бўйича сотув</h3>
     <p class="hint" style="margin:0 0 10px">Ҳар бир устун — шу соатда сотилган литр. Устунни босинг: дақиқалар ва ҳар бир қуйиш очилади.</p>
     ${bzhStepper()}
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px">${legend}</div>
-    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Соатлар бўйича сотув графиги">${g}</svg>
+    ${narrow ? rowsHtml : `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Соатлар бўйича сотув графиги">${g}</svg>`}
     ${bzhSel.h===null ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">${peakTxt}</div>` : ''}
     <div id="bzhDrill">${bzhDrillHtml()}</div></div>`;
 }
@@ -6874,20 +6895,21 @@ function bzhDrillHtml(){
   const byM = {}; flt.forEach(r=>{ const m=parseInt(String(r.sold_at).slice(14,16),10); const o=byM[m]=byM[m]||{l:{},tl:0,n:0}; const p=r.product||'—'; o.l[p]=(o.l[p]||0)+Number(r.liters); o.tl+=Number(r.liters); o.n++; });
   const maxM = Math.max(...Object.values(byM).map(o=>o.tl), 1), nice = bzhNice(maxM);
   const animate = window._bzhMK !== day+'|'+h+'|'+bzhSel.nz; window._bzhMK = day+'|'+h+'|'+bzhSel.nz;
-  const W=720, H=190, pl=46, pr=10, pt=14, pb=26, iw=W-pl-pr, ih=H-pt-pb, slot=iw/60, bw=Math.max(3, slot*0.68);
+  const narrowM = bzhNarrow(), fs = narrowM?13:11;
+  const pl=narrowM?52:46, pr=10, pt=18, pb=narrowM?30:26, H=narrowM?230:190, W=narrowM?(pl+pr+60*12):720, iw=W-pl-pr, ih=H-pt-pb, slot=iw/60, bw=Math.max(3, slot*0.68);
   let g='';
   for(let v=0; v<=nice.top+1e-9; v+=nice.step){
     const y = pt+ih - v/nice.top*ih;
-    g += `<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="${v===0?'#94A3B8':'#E5EAF2'}" ${v===0?'':'stroke-dasharray="3 4"'}/><text x="${pl-8}" y="${y+4}" text-anchor="end" font-size="11" fill="#64748B">${bzhLit(v)}</text>`;
+    g += `<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="${v===0?'#94A3B8':'#E5EAF2'}" ${v===0?'':'stroke-dasharray="3 4"'}/><text x="${pl-8}" y="${y+4}" text-anchor="end" font-size="${fs}" fill="#64748B">${bzhLit(v)}</text>`;
   }
   for(let m=0;m<60;m++){
     const cx=pl+slot*m+slot/2, o=byM[m], sel=bzhSel.m===m, dim=bzhSel.m!==null && !sel;
-    if(m%5===0) g += `<text x="${cx}" y="${H-8}" text-anchor="middle" font-size="10.5" fill="#64748B">${hh}:${String(m).padStart(2,'0')}</text>`;
+    if(m%5===0) g += `<text x="${cx}" y="${H-8}" text-anchor="middle" font-size="${fs}" fill="#64748B">${hh}:${String(m).padStart(2,'0')}</text>`;
     if(o){
       let y0=pt+ih, segs='';
       prods.forEach(pr=>{ const l=o.l[pr]||0; if(!l) return; const hgt=l/nice.top*ih; y0-=hgt; segs+=`<rect x="${cx-bw/2}" y="${y0}" width="${bw}" height="${hgt}" fill="${bzhColor(pr)}" rx="1.5"/>`; });
       g += `<g class="${animate?'bzh-grow':''}" style="${animate?'animation-delay:'+(m*8)+'ms;':''}opacity:${dim?.3:1}">${segs}</g>`;
-      if(sel) g += `<text x="${cx}" y="${pt+ih - o.tl/nice.top*ih - 5}" text-anchor="middle" font-size="11" font-weight="700" fill="#1E3A8A">${bzhLit(o.tl)} л</text>`;
+      if(sel) g += `<text x="${cx}" y="${pt+ih - o.tl/nice.top*ih - 5}" text-anchor="middle" font-size="${fs+1}" font-weight="700" fill="#1E3A8A">${bzhLit(o.tl)} л</text>`;
     }
     const tip = o ? `${hh}:${String(m).padStart(2,'0')} — ${bzhLit(o.tl)} л · ${o.n} та қуйиш` : `${hh}:${String(m).padStart(2,'0')} — қуйиш йўқ`;
     g += `<rect class="bzh-hit" x="${cx-slot/2}" y="${pt}" width="${slot}" height="${ih+pb}" onclick="bzhPickMin(${m})"><title>${tip}</title></rect>`;
@@ -6903,18 +6925,18 @@ function bzhDrillHtml(){
   const title = bzhSel.m===null ? `${hh}:00 – ${hh}:59` : `${hh}:${String(bzhSel.m).padStart(2,'0')}`;
   const kpis = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 6px">
     ${bzhKpi('Литр', bzhLit(tl)+' л')}${bzhKpi('Сумма', fmt(ts)+' сўм')}${bzhKpi('Қуйишлар', list.length+' та')}${bzhKpi('Ўртача қуйиш', bzhLit(avgL)+' л', fmt(Math.round(avgS))+' сўм')}</div>`;
-  const tbl = `<div style="max-height:360px;overflow:auto;border:1px solid #E3EAF5;border-radius:12px"><table class="bzh-tbl"><thead><tr><th>Вақт</th><th>Маҳсулот</th><th>Колонка</th><th style="min-width:130px">Литр</th><th style="text-align:right">Сумма</th></tr></thead><tbody>
-    ${list.map(r=>`<tr><td style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(String(r.sold_at).slice(11,19))}</td>
-      <td><span class="bzh-pill" style="background:${bzhColor(r.product)}">${esc(r.product||'')}</span></td><td>№${r.nozzle}</td>
-      <td><div style="display:flex;align-items:center;gap:8px"><span style="min-width:44px;text-align:right;font-weight:600">${bzhLit(r.liters)}</span><span style="flex:1;height:7px;border-radius:4px;background:#EEF2F8;overflow:hidden"><i style="display:block;height:100%;width:${(Number(r.liters)/maxFill*100).toFixed(0)}%;background:${bzhColor(r.product)}"></i></span></div></td>
+  const tbl = `<div style="max-height:360px;overflow:auto;border:1px solid #E3EAF5;border-radius:12px"><table class="bzh-tbl"><thead><tr><th>Вақт</th><th>${narrowM?'Маҳсулот · №':'Маҳсулот'}</th>${narrowM?'':'<th>Колонка</th>'}<th style="min-width:${narrowM?60:130}px">Литр</th><th style="text-align:right">Сумма</th></tr></thead><tbody>
+    ${list.map(r=>`<tr><td style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(String(r.sold_at).slice(narrowM?11:11,19))}</td>
+      <td style="white-space:nowrap"><span class="bzh-pill" style="background:${bzhColor(r.product)}">${esc(r.product||'')}</span>${narrowM?` <span style="color:#475569;font-weight:600">№${r.nozzle}</span>`:''}</td>${narrowM?'':`<td>№${r.nozzle}</td>`}
+      <td><div style="display:flex;align-items:center;gap:8px"><span style="min-width:${narrowM?0:44}px;text-align:right;font-weight:600">${bzhLit(r.liters)}</span>${narrowM?'':`<span style="flex:1;height:7px;border-radius:4px;background:#EEF2F8;overflow:hidden"><i style="display:block;height:100%;width:${(Number(r.liters)/maxFill*100).toFixed(0)}%;background:${bzhColor(r.product)}"></i></span>`}</div></td>
       <td style="text-align:right;white-space:nowrap">${fmt(r.amount)}</td></tr>`).join('')}
     </tbody></table></div>`;
   return `<div class="bzh-fade" style="border-top:1px solid #E3EAF5;margin-top:16px;padding-top:14px">
     <h3 style="margin:0 0 2px">${hh}:00 соатининг дақиқалари</h3>
     <p class="hint" style="margin:0 0 8px">Ҳар бир чизиқча — битта дақиқа. Дақиқани босинг — пастда фақат шу дақиқадаги қуйишлар қолади.</p>
-    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Дақиқалар бўйича сотув">${g}</svg>
+    ${narrowM?'<p class="hint" style="margin:0 0 4px">↔ Ўнгга-чапга суринг, дақиқани босинг</p>':''}<div style="${narrowM?'overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px':''}"><svg ${narrowM?`width="${W}" height="${H}"`:`viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block"`} role="img" aria-label="Дақиқалар бўйича сотув">${g}</svg></div>
     ${chips}
-    <h3 style="margin:10px 0 0">${bzhSel.m===null?'Соат ичидаги ҳамма қуйишлар':'Танланган дақиқа'}: ${title}${bzhSel.m!==null?` <a href="#" style="font-size:13px;font-weight:400" onclick="bzhBack(2);return false">ҳамма дақиқа</a>`:''}</h3>
+    <h3 style="margin:10px 0 0;font-size:${narrowM?18:16}px">${bzhSel.m===null?'Соат ичидаги ҳамма қуйишлар':'Танланган дақиқа'}: ${title}${bzhSel.m!==null?` <a href="#" style="font-size:13px;font-weight:400" onclick="bzhBack(2);return false">ҳамма дақиқа</a>`:''}</h3>
     ${kpis}${tbl}</div>`;
 }
 
