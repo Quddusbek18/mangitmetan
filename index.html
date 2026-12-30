@@ -4513,11 +4513,22 @@ function pumpNorm(s){
   const m = {'А':'A','И':'I','Д':'D','З':'Z','Е':'E','Л':'L','Т':'T','О':'O','П':'P','Р':'R','С':'S','Н':'N','К':'K','М':'M','В':'V','Х':'X'};
   return String(s||'').toUpperCase().split('').map(c=>m[c]||c).join('').replace(/[^A-Z0-9]/g,'');
 }
+// Колонка тизимида ЭКО-93 "AI100" коди билан сотилади (колонка созламасида шундай номланган).
+// Агар сайтда 93 билан тугайдиган ёқилғи тури бўлса (ЭКО-93) — шунга боғлаймиз.
+function pumpIs93(n){ return n==='AI100' || n==='AI93' || n==='ECO93' || n==='EKO93' || n==='KO93'; }
+function pumpFuel93(){ return state.fuelTypes.find(x=>/93$/.test(pumpNorm(x.name))) || null; }
 function pumpFuelId(product){
   const n = pumpNorm(product); if(!n) return null;
   let f = state.fuelTypes.find(x=>pumpNorm(x.name)===n);
+  if(pumpIs93(n)){ const f93 = pumpFuel93(); if(f93) f = f93; }
   if(!f && n.startsWith('DIZ')) f = state.fuelTypes.find(x=>pumpNorm(x.name).startsWith('DIZ'));
   return f ? f.id : null;
+}
+// Кўрсатиш учун: колонка коди ("AI100") ўрнига сайтдаги ёқилғи номи (ЭКО-93)
+function pumpLabel(product){
+  const n = pumpNorm(product);
+  if(pumpIs93(n)){ const f93 = pumpFuel93(); if(f93) return f93.name; }
+  return product;
 }
 // Шу кун учун колонка тизимидан: ёқилғи бўйича литр ва сумма (ҳақиқий нарх билан).
 const PUMP_TOL = 2; // литр: ҳисоблагич яхлитлаш фарқи
@@ -5032,7 +5043,7 @@ function computeBenzinMonthlyPL(monthStr){
   // билан НДС кирими (харид ойига боғлиқ, солиқ қоидаси учун тўғри) ОНГЛИ
   // равишда АЖРАТИЛГАН — булар баъзан турли сон бўлиши мумкин, бу хато эмас.
   const monthlyPurchases = state.benzinDeliveries
-    .filter(d=>d.date && d.date.slice(0,7)===monthStr)
+    .filter(d=>d.date && d.date.slice(0,7)===monthStr && !d.vat_free)   // НДС'сиз партия (vat_free) НДС кирими бермайди
     .reduce((s,d)=>s+(Number(d.total_sum)||0),0);
   const inputVat = (monthlyPurchases + electricity) * (ndsRate/(1+ndsRate));
   const ndsNet = outputVat - inputVat;
@@ -5256,6 +5267,7 @@ function tplBenzinDaily(role){
       <div class="field" style="flex:2"><label>Етказиб берувчи</label><input type="text" id="bd_supplier" placeholder="Тахиаташ нефтебазаси"></div>
       <div class="field" style="flex:2"><label>Шартнома/Биржа рақами</label><input type="text" id="bd_contract" placeholder="Биржа Т 8766613 от 18.09.2026"></div>
     </div>
+    <div class="field"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bd_novat"> НДС йўқ (бу партияга НДС ҳисобланмайди)</label></div>
     <div class="field"><label>Бензин эгаси</label><select id="bd_owner"><option value="">Ўзимизники</option><option value="FVV">FVV нинг бензини (ТТН бошқа ном билан келган)</option></select></div>
     <div class="field"><label>Накладной расми (ихтиёрий)</label><input type="file" id="bd_photo" accept="image/*"></div>
     <button class="btn secondary" style="margin-top:10px" onclick="addBenzinDelivery()" id="bd_submitBtn">Қабул қилиш</button>
@@ -5391,7 +5403,7 @@ function renderBenzinReportDetail(){
   </tbody></table></div>${Math.abs(diff)>1000?`<p class="hint">Тушум сотув суммасидан ${diff>0?'ортиқ':'кам'}. Нақд/карта/фирма ёки колонка кўрсаткичини қоғоздан текширинг.</p>`:''}`;
   const firmTbl = sales.length ? `<div class="table-wrap"><table><thead><tr><th>Фирма</th><th>Ёқилғи</th><th>Литр</th><th>Сумма</th></tr></thead><tbody>${sales.map(s=>`<tr><td>${esc(compName(s.company_id))}</td><td>${esc(fuelTypeName(s.fuel_type_id))}</td><td>${fmt(s.liters)}</td><td>${fmt(s.sum)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">Фирмаларга сотув йўқ.</p>';
   const dels = (state.benzinDeliveries||[]).filter(d=>String(d.date).slice(0,10)===date);
-  const delTbl = dels.length ? `<div class="table-wrap"><table><thead><tr><th>ТТН</th><th>Ёқилғи</th><th>Литр</th><th>Сумма</th><th>Берувчи</th></tr></thead><tbody>${dels.map(d=>`<tr><td>${esc(d.ttn_number||'—')}${d.owner_name?` <span class="pill">${esc(d.owner_name)}</span>`:''}</td><td>${esc(fuelTypeName(d.fuel_type_id))}</td><td><b>${fmt(d.liters)}</b></td><td>${fmt(Math.round(d.total_sum||0))}</td><td class="hint">${esc(d.supplier_name||'')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">Бу куни бензин келмаган.</p>';
+  const delTbl = dels.length ? `<div class="table-wrap"><table><thead><tr><th>ТТН</th><th>Ёқилғи</th><th>Литр</th><th>Сумма</th><th>Берувчи</th></tr></thead><tbody>${dels.map(d=>`<tr><td>${esc(d.ttn_number||'—')}${d.owner_name?` <span class="pill">${esc(d.owner_name)}</span>`:''}${d.vat_free?' <span class="pill">НДС йўқ</span>':''}</td><td>${esc(fuelTypeName(d.fuel_type_id))}</td><td><b>${fmt(d.liters)}</b></td><td>${fmt(Math.round(d.total_sum||0))}</td><td class="hint">${esc(d.supplier_name||'')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">Бу куни бензин келмаган.</p>';
   const stRows = bzStockFuels().map(ft=>{
     const end = bzStockEndOfDay(ft.id, date, calcAll, adjs), mv = bzDayMove(date, calcAll)[ft.id] || {rec:0,sold:0};
     const start = end - mv.rec + mv.sold;
@@ -6758,7 +6770,7 @@ function bzHourlyRender(rows, agent){
       <div><div class="hint">Қуйишлар</div><div style="font-size:22px;font-weight:700">${rows.length}</div></div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
-      ${perProd.map(x=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><i style="width:10px;height:10px;border-radius:3px;background:${bzhColor(x.p)}"></i><b>${esc(x.p)}</b> ${bzhLit(x.l)} л · ${fmt(x.s)}</span>`).join('')}
+      ${perProd.map(x=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><i style="width:10px;height:10px;border-radius:3px;background:${bzhColor(x.p)}"></i><b>${esc(pumpLabel(x.p))}</b> ${bzhLit(x.l)} л · ${fmt(x.s)}</span>`).join('')}
     </div>
   </div>`;
   html += bzStockHourlyHtml(rows, bzHourDate || localISO(new Date()));
@@ -6772,7 +6784,7 @@ function bzHourlyRender(rows, agent){
   const last = rows.slice(-12).reverse();
   html += `<div class="card"><h3 style="margin-top:0">Охирги қуйишлар</h3>
     <div class="table-wrap"><table><thead><tr><th>Вақт</th><th>Ёқилғи</th><th style="text-align:right">Литр</th><th style="text-align:right">Сумма</th></tr></thead><tbody>
-    ${last.map(r=>`<tr><td>${esc(String(r.sold_at).slice(11,16))}</td><td style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${bzhColor(r.product)};margin-right:4px"></i>${esc(r.product||'')} <span class="hint">№${r.nozzle}</span></td><td style="text-align:right">${bzhLit(r.liters)}</td><td style="text-align:right;white-space:nowrap">${fmt(r.amount)}</td></tr>`).join('')}
+    ${last.map(r=>`<tr><td>${esc(String(r.sold_at).slice(11,16))}</td><td style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${bzhColor(r.product)};margin-right:4px"></i>${esc(pumpLabel(r.product)||'')} <span class="hint">№${r.nozzle}</span></td><td style="text-align:right">${bzhLit(r.liters)}</td><td style="text-align:right;white-space:nowrap">${fmt(r.amount)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   box.innerHTML = html;
 }
@@ -6871,7 +6883,7 @@ function bzhChartCard(rows, prods, byH, h0, h1){
         <span style="font-size:16px;text-align:right"><b>${o?bzhLit(o.tl):'0'}</b> <span style="font-size:12px;color:#64748B">л</span></span></div>`;
     }
   }
-  const legend = prods.map(p=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:${narrow?15:13}px"><i style="width:11px;height:11px;border-radius:3px;background:${bzhColor(p)}"></i>${esc(p)}</span>`).join('');
+  const legend = prods.map(p=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:${narrow?15:13}px"><i style="width:11px;height:11px;border-radius:3px;background:${bzhColor(p)}"></i>${esc(pumpLabel(p))}</span>`).join('');
   const peakTxt = peak!==null ? `<div class="bzh-kpi" style="flex:2"><div class="l">Энг гавжум соат</div><div class="v">${String(peak).padStart(2,'0')}:00 · ${bzhLit(byH[peak].tl)} л</div><div class="l" style="margin:2px 0 0">${byH[peak].n} та қуйиш</div></div>` : '';
   return `<div class="card">${bzhStyle()}
     <h3 style="margin:0 0 4px">Соатлар бўйича сотув</h3>
@@ -6927,7 +6939,7 @@ function bzhDrillHtml(){
     ${bzhKpi('Литр', bzhLit(tl)+' л')}${bzhKpi('Сумма', fmt(ts)+' сўм')}${bzhKpi('Қуйишлар', list.length+' та')}${bzhKpi('Ўртача қуйиш', bzhLit(avgL)+' л', fmt(Math.round(avgS))+' сўм')}</div>`;
   const tbl = `<div style="max-height:360px;overflow:auto;border:1px solid #E3EAF5;border-radius:12px"><table class="bzh-tbl"><thead><tr><th>Вақт</th><th>${narrowM?'Маҳсулот · №':'Маҳсулот'}</th>${narrowM?'':'<th>Колонка</th>'}<th style="min-width:${narrowM?60:130}px">Литр</th><th style="text-align:right">Сумма</th></tr></thead><tbody>
     ${list.map(r=>`<tr><td style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(String(r.sold_at).slice(narrowM?11:11,19))}</td>
-      <td style="white-space:nowrap"><span class="bzh-pill" style="background:${bzhColor(r.product)}">${esc(r.product||'')}</span>${narrowM?` <span style="color:#475569;font-weight:600">№${r.nozzle}</span>`:''}</td>${narrowM?'':`<td>№${r.nozzle}</td>`}
+      <td style="white-space:nowrap"><span class="bzh-pill" style="background:${bzhColor(r.product)}">${esc(pumpLabel(r.product)||'')}</span>${narrowM?` <span style="color:#475569;font-weight:600">№${r.nozzle}</span>`:''}</td>${narrowM?'':`<td>№${r.nozzle}</td>`}
       <td><div style="display:flex;align-items:center;gap:8px"><span style="min-width:${narrowM?0:44}px;text-align:right;font-weight:600">${bzhLit(r.liters)}</span>${narrowM?'':`<span style="flex:1;height:7px;border-radius:4px;background:#EEF2F8;overflow:hidden"><i style="display:block;height:100%;width:${(Number(r.liters)/maxFill*100).toFixed(0)}%;background:${bzhColor(r.product)}"></i></span>`}</div></td>
       <td style="text-align:right;white-space:nowrap">${fmt(r.amount)}</td></tr>`).join('')}
     </tbody></table></div>`;
@@ -6970,7 +6982,7 @@ async function bzFillsLoad(silent){
       <div class="tile"><div class="label">Компанияларга</div><div class="value">${fmt(tl)} л</div></div>
       <div class="tile"><div class="label">Суммаси</div><div class="value">${fmt(ts)}</div></div></div>
     <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Вақт</th><th>Ёқилғи</th><th style="text-align:right">Литр</th><th style="text-align:right">Сумма</th><th>Компания</th></tr></thead><tbody>
-    ${bzFillsRows.map(r=>{ const m = byId[r.src_sn]; return `<tr style="cursor:pointer" onclick="bzFillPick(${r.src_sn})"><td>${esc(String(r.sold_at).slice(11,16))}</td><td style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${bzhColor(r.product)};margin-right:4px"></i>${esc(r.product||'—')} <span class="hint">№${r.nozzle}</span></td><td style="text-align:right">${fmt(Number(r.liters))}</td><td style="text-align:right;white-space:nowrap">${fmt(Number(r.amount))}</td><td>${m?`<span class="pill good">${esc(m.company_name||'—')}</span>`:'<span class="hint">—</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">Бу кун қуйиш йўқ</td></tr>'}
+    ${bzFillsRows.map(r=>{ const m = byId[r.src_sn]; return `<tr style="cursor:pointer" onclick="bzFillPick(${r.src_sn})"><td>${esc(String(r.sold_at).slice(11,16))}</td><td style="white-space:nowrap"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${bzhColor(r.product)};margin-right:4px"></i>${esc(pumpLabel(r.product)||'—')} <span class="hint">№${r.nozzle}</span></td><td style="text-align:right">${fmt(Number(r.liters))}</td><td style="text-align:right;white-space:nowrap">${fmt(Number(r.amount))}</td><td>${m?`<span class="pill good">${esc(m.company_name||'—')}</span>`:'<span class="hint">—</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">Бу кун қуйиш йўқ</td></tr>'}
     </tbody></table></div></div>`;
   window._bzMarksById = byId;
   if(day === todayISO()) bzFillsTimer = setTimeout(()=>{ if(activeTab==='bz_fills') bzFillsLoad(true); }, 30000);
@@ -6979,7 +6991,7 @@ function bzFillPick(sn){
   const r = bzFillsRows.find(x=>x.src_sn===sn); if(!r) return;
   const m = (window._bzMarksById||{})[sn];
   const cs = companiesForStation('benzin').slice().sort((a,b)=>a.name.localeCompare(b.name));
-  openSheet(`<h2 style="margin-bottom:6px">${esc(String(r.sold_at).slice(11,16))} · ${esc(r.product||'')} · ${fmt(Number(r.liters))} л</h2>
+  openSheet(`<h2 style="margin-bottom:6px">${esc(String(r.sold_at).slice(11,16))} · ${esc(pumpLabel(r.product)||'')} · ${fmt(Number(r.liters))} л</h2>
     <p class="hint">${fmt(Number(r.amount))} сўм. Қайси компанияга қуйилди?</p>
     <div class="company-grid">${cs.map(c=>`<div class="company-card tappable" onclick="bzFillSet(${sn},'${c.id}')" role="button"><div class="company-card-top"><div class="company-card-name">${esc(c.name)}</div></div>${m&&String(m.company_id)===String(c.id)?'<span class="pill good">танланган</span>':''}</div>`).join('') || '<div class="empty">Компания қўшилмаган</div>'}</div>
     ${m?`<button class="btn danger small" style="margin-top:12px;width:100%" onclick="bzFillClear(${sn})">Белгини олиб ташлаш (компания эмас)</button>`:''}`);
@@ -7215,6 +7227,7 @@ async function addBenzinDelivery(){
       supplier_name: document.getElementById('bd_supplier').value.trim() || null,
       contract_no: document.getElementById('bd_contract').value.trim() || null,
       ...(((document.getElementById('bd_owner')||{}).value) ? { owner_name: document.getElementById('bd_owner').value } : {}),
+      ...(((document.getElementById('bd_novat')||{}).checked) ? { vat_free: true } : {}),
       photo_path: photoPath,
       received_by_name: state.profile.full_name
     });
