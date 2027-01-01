@@ -248,6 +248,18 @@ tbody tr:hover td{background:var(--surface-2)}
 .drawer-place.active{border-color:var(--accent);background:var(--accent-wash)}
 .drawer-place-ic{flex-shrink:0;width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--navy);color:#fff}
 .bz-fuel-head{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 6px}
+.bzb-chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px;margin:0 -2px}
+.bzb-chip{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 14px;border:1.5px solid var(--border);border-radius:14px;background:var(--surface);color:var(--text);font:inherit;min-width:92px}
+.bzb-chip b{font-size:15px}.bzb-chip span{font-size:12px;color:var(--text-2)}
+.bzb-chip.on{border-color:var(--accent);background:var(--accent-wash)}
+.bzb-tabs{display:flex;gap:6px;margin:4px 0 10px}
+.bzb-tabs button{flex:1;padding:9px 8px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);font:inherit;font-weight:600;color:var(--text-2)}
+.bzb-tabs button.on{border-color:var(--accent);background:var(--accent);color:#fff}
+.bzb-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:0 0 10px}
+.bzb-big{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:18px;margin:6px 0}
+.bzb-facts{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:6px 0 8px}
+.bzb-facts div{display:flex;flex-direction:column;font-size:14px}.bzb-facts span{font-size:12px;color:var(--text-2)}
+.batch-card.done{opacity:.92}.batch-tag.off{background:var(--border);color:var(--text-2)}
 .batch-card{border:1px solid var(--border);border-left:5px solid var(--border);border-radius:var(--r-md);padding:12px;margin-bottom:8px;background:var(--surface)}
 .batch-card.now{border-left-color:var(--accent);background:var(--accent-wash)}
 .batch-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
@@ -6497,6 +6509,7 @@ function bzBatchState(){
         id:d.id, date:d.date, ttn:d.ttn_number||'', liters, remaining:liters,
         time: d.received_at ? new Date(d.received_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tashkent'}) : '',
         freight: Number(d.freight_sum)||0, extra: (liters>0 ? (Number(d.freight_sum)||0)/liters : 0),
+        sum, supplier: d.supplier_name||'', vatFree: !!d.vat_free, src: d.source||'',
         cost: (sum>0 && liters>0) ? sum/liters : null });
     });
   const adjs = bzAnchorAdj();
@@ -7021,62 +7034,111 @@ async function bzBatchesRefresh(){
     bzBatchTimer = setTimeout(bzBatchesRefresh, 60000);
   }
 }
+// Партиялар экрани ҳолати: қайси ёқилғи ва "Фаол / Тугаган" кўриниши (60 сонияда янгиланганда ҳам сақланади)
+let BZ_BATCH_UI = { fuel:null, view:'active' };
+function bzBatchSet(k, v){
+  BZ_BATCH_UI[k] = v;
+  const w = document.getElementById('bzBatchesWrap');
+  if(w) w.innerHTML = bzBatchesPanelHtml() || '<div class="card"><p class="hint">Ҳозирча партия йўқ.</p></div>';
+}
 function bzBatchesPanelHtml(){
   const role = state.profile.role, today = todayISO();
   const st = bzBatchState();
-  let cards = '', done = '', anyBase = true;
-  state.fuelTypes.forEach(ft=>{
-    const list = st[ft.id]; if(!list || !list.length) return;
+  let anyBase = true;
+  const fuels = state.fuelTypes.filter(ft=> st[ft.id] && st[ft.id].length).map(ft=>{
+    const list = st[ft.id];
     const active = list.filter(b=>b.remaining>0.5), finished = list.filter(b=>b.remaining<=0.5);
-    finished.slice(-4).forEach(b=>{ done += `<div class="pl-row"><span>${esc(ft.name)} · ${esc(b.date)} · ТТН ${esc(b.ttn||'—')}</span><span>${fmt(b.liters)} л · ${b.cost?fmt(b.cost)+' сўм/л':'—'}</span></div>`; });
-    if(!active.length) return;
-    const stock = active.reduce((s,b)=>s+b.remaining,0);
-    const todayL = isMegaAuto() ? ((pumpDayByFuel(today).byFuel[ft.id]||{}).l||0) : 0;
-    cards += `<div class="bz-fuel-head"><b>${esc(ft.name)}</b><span class="hint">Қолдиқ ${fmt(Math.round(stock))} л · ${active.length} та партия${isMegaAuto()?' · бугун сотилди '+fmt(Math.round(todayL))+' л':''}</span></div>`;
-    active.forEach((b,idx)=>{
-      const cost = b.cost;
-      let priceBlock = `<div class="hint">Таннарх ёзилмаган — тавсия ҳисобланмайди</div>`;
-      if(cost){
-        const {row,p,hasBase,fixedSrc,fx} = bzBatchParams(ft.id, cost, today, b.extra);
-        if(!hasBase) anyBase = false;
-        const reco = Math.ceil(bzRecoCalc(p)/100)*100, cur = Number(row.sale_price)||0;
-        const bc = bzBreak(cur, p), br = bzBreak(reco, p);
-        const ok = bc.net >= p.netTarget-1, diff = reco-cur;
-        const margin = cur>0 ? (bc.net/cur*100) : 0;
-        priceBlock = `
-          <div class="px-grid">
-            <div class="px-box"><div class="px-lab">Ҳозирги нарх</div><div class="px-val">${fmt(cur)}</div>
-              <div class="px-net ${bc.net>=0?'good-text':'bad-text'}">қолади: ${bc.net<0?'−':''}${fmt(Math.abs(Math.round(bc.net)))} сўм/л · ${margin.toFixed(1)}%</div></div>
-            <div class="px-box reco"><div class="px-lab">Тавсия нарх</div><div class="px-val">${fmt(reco)}</div>
-              <div class="px-net ${diff>0?'bad-text':'good-text'}">${diff>0?'+'+fmt(diff)+' керак':(diff<0?fmt(diff)+' мумкин':'етарли ✓')}</div></div>
-          </div>
-          <div class="px-sub">Ҳозирги нарх таркиби (1 литр)</div>
-          ${bzBarHtml(bc)}
-          <div class="hint" style="margin-top:4px">Ойлик ва харажат манбаси: <b>${fixedSrc}</b> · мақсад соф фойда ${fmt(Math.round(p.netTarget))}</div>
-          <details class="px-more"><summary>Тавсия нарх таркиби</summary>${bzBarHtml(br)}
-            <div class="hint" style="margin-top:6px">Мақсад соф фойда: ${fmt(Math.round(p.netTarget))} · доимий харажат 1 л га ${fmt(Math.round(p.fixed))} (${fixedSrc}${fx.perL>0?`: ойига ${fmt(Math.round(fx.monthly))} ÷ ${fmt(Math.round(fx.monthL))} л`:''})</div></details>
-          ${(fixedSrc==='йўқ') ? '<div class="hint bad-text" style="margin-top:6px">⚠ Ойлик ва доимий харажатлар киритилмаган — тавсия нарх уларни ҳисобга олмайди</div>' : ''}
-          ${role==='ceo' ? `<button class="btn small" style="margin-top:8px;width:100%" onclick="bzBatchApply('${ft.id}',${reco})">Тавсия нархни қўйиш (${fmt(reco)})</button>` : ''}`;
-      }
-      const pct = Math.max(2, Math.round(b.remaining/b.liters*100));
-      cards += `<div class="batch-card${idx===0?' now':''}">
-        <div class="batch-top"><span class="batch-tag">${idx===0?'Ҳозир сотилмоқда':'Навбатда'}</span><span class="hint">${esc(b.date)}${b.time?' '+esc(b.time):''} · ТТН ${esc(b.ttn||'—')}</span></div>
-        <div class="batch-bar"><i style="width:${pct}%"></i></div>
-        <div class="pl-row"><span>Қолган</span><span><b>${fmt(Math.round(b.remaining))}</b> / ${fmt(b.liters)} л</span></div>
-        <div class="pl-row"><span>🚛 Бензовоз пули</span><span>${b.freight>0 ? fmt(b.freight)+' сўм · '+fmt(Math.round(b.extra))+' сўм/л' : '<span class="bad-text">киритилмаган</span>'} ${role==='ceo' ? `<button class="link-btn" onclick="bzBatchFreight('${b.id}')">${b.freight>0?'ўзгартириш':'киритиш'}</button>` : ''}</span></div>
-        ${priceBlock}
-      </div>`;
-    });
+    return { ft, list, active, finished, stock: active.reduce((s,b)=>s+b.remaining,0) };
   });
-  if(!cards && !done) return '';
+  if(!fuels.length) return '';
+  let sel = fuels.find(f=>f.ft.id===BZ_BATCH_UI.fuel);
+  if(!sel){ sel = fuels.find(f=>f.active.length) || fuels[0]; BZ_BATCH_UI.fuel = sel.ft.id; }
+  const view = BZ_BATCH_UI.view === 'done' ? 'done' : 'active';
+  const chips = fuels.map(f=>`<button class="bzb-chip${f.ft.id===sel.ft.id?' on':''}" onclick="bzBatchSet('fuel','${f.ft.id}')"><b>${esc(f.ft.name)}</b><span>${f.active.length ? fmt(Math.round(f.stock))+' л' : 'тугаган'}</span></button>`).join('');
+  const tabs = `<div class="bzb-tabs">
+      <button class="${view==='active'?'on':''}" onclick="bzBatchSet('view','active')">Фаол (${sel.active.length})</button>
+      <button class="${view==='done'?'on':''}" onclick="bzBatchSet('view','done')">Тугаган (${sel.finished.length})</button></div>`;
+  const ft = sel.ft;
+  let body = '';
+  if(view==='active'){
+    if(!sel.active.length) body = `<div class="empty">Фаол партия йўқ — ${esc(ft.name)} тугаган. "Тугаган" бўлимида барчасини кўринг.</div>`;
+    else{
+      const todayL = isMegaAuto() ? ((pumpDayByFuel(today).byFuel[ft.id]||{}).l||0) : 0;
+      body += `<div class="bzb-sum"><div><div class="px-lab">Қолдиқ</div><div class="px-val">${fmt(Math.round(sel.stock))} л</div></div>
+        <div><div class="px-lab">Партия</div><div class="px-val">${sel.active.length} та</div></div>
+        ${isMegaAuto()?`<div><div class="px-lab">Бугун сотилди</div><div class="px-val">${fmt(Math.round(todayL))} л</div></div>`:''}</div>`;
+      sel.active.forEach((b,idx)=>{
+        const cost = b.cost;
+        let priceBlock = `<div class="hint">Таннарх ёзилмаган — тавсия ҳисобланмайди</div>`;
+        if(cost){
+          const {row,p,hasBase,fixedSrc,fx} = bzBatchParams(ft.id, cost, today, b.extra);
+          if(!hasBase) anyBase = false;
+          const reco = Math.ceil(bzRecoCalc(p)/100)*100, cur = Number(row.sale_price)||0;
+          const bc = bzBreak(cur, p), br = bzBreak(reco, p);
+          const diff = reco-cur;
+          const margin = cur>0 ? (bc.net/cur*100) : 0;
+          priceBlock = `
+            <div class="px-grid">
+              <div class="px-box"><div class="px-lab">Ҳозирги нарх</div><div class="px-val">${fmt(cur)}</div>
+                <div class="px-net ${bc.net>=0?'good-text':'bad-text'}">қолади: ${bc.net<0?'−':''}${fmt(Math.abs(Math.round(bc.net)))} сўм/л · ${margin.toFixed(1)}%</div></div>
+              <div class="px-box reco"><div class="px-lab">Тавсия нарх</div><div class="px-val">${fmt(reco)}</div>
+                <div class="px-net ${diff>0?'bad-text':'good-text'}">${diff>0?'+'+fmt(diff)+' керак':(diff<0?fmt(diff)+' мумкин':'етарли ✓')}</div></div>
+            </div>
+            <div class="px-sub">Ҳозирги нарх таркиби (1 литр)</div>
+            ${bzBarHtml(bc)}
+            <div class="hint" style="margin-top:4px">Ойлик ва харажат манбаси: <b>${fixedSrc}</b> · мақсад соф фойда ${fmt(Math.round(p.netTarget))}</div>
+            <details class="px-more"><summary>Тавсия нарх таркиби</summary>${bzBarHtml(br)}
+              <div class="hint" style="margin-top:6px">Мақсад соф фойда: ${fmt(Math.round(p.netTarget))} · доимий харажат 1 л га ${fmt(Math.round(p.fixed))} (${fixedSrc}${fx.perL>0?`: ойига ${fmt(Math.round(fx.monthly))} ÷ ${fmt(Math.round(fx.monthL))} л`:''})</div></details>
+            ${(fixedSrc==='йўқ') ? '<div class="hint bad-text" style="margin-top:6px">⚠ Ойлик ва доимий харажатлар киритилмаган — тавсия нарх уларни ҳисобга олмайди</div>' : ''}
+            ${role==='ceo' ? `<button class="btn small" style="margin-top:8px;width:100%" onclick="bzBatchApply('${ft.id}',${reco})">Тавсия нархни қўйиш (${fmt(reco)})</button>` : ''}`;
+        }
+        const pct = Math.max(2, Math.round(b.remaining/b.liters*100));
+        const full = cost ? cost + b.extra : null;
+        body += `<div class="batch-card${idx===0?' now':''}">
+          <div class="batch-top"><span class="batch-tag">${idx===0?'Ҳозир сотилмоқда':'Навбатда'}</span><span class="hint">${esc(b.date)}${b.time?' '+esc(b.time):''} · ТТН ${esc(b.ttn||'—')}</span></div>
+          <div class="batch-bar"><i style="width:${pct}%"></i></div>
+          <div class="bzb-big"><span><b>${fmt(Math.round(b.remaining))}</b> л қолди</span><span class="hint">жами ${fmt(b.liters)} л</span></div>
+          <div class="bzb-facts">
+            <div><span>Таннарх</span><b>${full?fmt(Math.round(full))+' сўм/л':'—'}</b></div>
+            <div><span>Жами сумма</span><b>${b.sum?fmt(Math.round(b.sum)):'—'}</b></div>
+            ${b.supplier?`<div><span>Таъминотчи</span><b>${esc(b.supplier)}</b></div>`:''}
+            ${b.vatFree?`<div><span>НДС</span><b>йўқ</b></div>`:''}
+          </div>
+          <div class="pl-row"><span>🚛 Бензовоз пули</span><span>${b.freight>0 ? fmt(b.freight)+' сўм · '+fmt(Math.round(b.extra))+' сўм/л' : '<span class="bad-text">киритилмаган</span>'} ${role==='ceo' ? `<button class="link-btn" onclick="bzBatchFreight('${b.id}')">${b.freight>0?'ўзгартириш':'киритиш'}</button>` : ''}</span></div>
+          <details class="px-more"${idx===0?' open':''}><summary>Нарх ва тавсия</summary>${priceBlock}</details>
+        </div>`;
+      });
+    }
+  } else {
+    if(!sel.finished.length) body = `<div class="empty">Тугаган партия ҳали йўқ</div>`;
+    else{
+      const fin = sel.finished.slice().reverse();
+      const totL = fin.reduce((t,b)=>t+b.liters,0), totS = fin.reduce((t,b)=>t+b.sum,0);
+      body += `<div class="bzb-sum"><div><div class="px-lab">Тугаган</div><div class="px-val">${fin.length} та</div></div>
+        <div><div class="px-lab">Жами келган</div><div class="px-val">${fmt(Math.round(totL))} л</div></div>
+        <div><div class="px-lab">Ўртача таннарх</div><div class="px-val">${totL>0?fmt(Math.round(totS/totL)):'—'}</div></div></div>`;
+      fin.forEach(b=>{
+        const full = b.cost ? b.cost + b.extra : null;
+        body += `<div class="batch-card done">
+          <div class="batch-top"><span class="batch-tag off">Тугаган</span><span class="hint">${esc(b.date)}${b.time?' '+esc(b.time):''} · ТТН ${esc(b.ttn||'—')}</span></div>
+          <div class="bzb-big"><span><b>${fmt(b.liters)}</b> л</span><span><b>${full?fmt(Math.round(full)):'—'}</b> сўм/л</span></div>
+          <div class="bzb-facts">
+            <div><span>Жами сумма</span><b>${b.sum?fmt(Math.round(b.sum)):'—'}</b></div>
+            <div><span>Бензовоз</span><b>${b.freight>0?fmt(b.freight):'—'}</b></div>
+            ${b.supplier?`<div><span>Таъминотчи</span><b>${esc(b.supplier)}</b></div>`:''}
+            ${b.vatFree?`<div><span>НДС</span><b>йўқ</b></div>`:''}
+          </div></div>`;
+      });
+    }
+  }
   const base = bzRecoBaseline(), cfg = bzRecoCfg();
   const goal = cfg.net!=null ? cfg.net : (base ? Math.round(base.netPerL) : 0);
   return `${bzNegStockWarn()}<div class="card bz-batches">
     <div class="section-title"><h2>Партиялар ва нарх</h2></div>
-    <p class="hint">Тугаган партия рўйхатдан ўзи тушади. Нархни ўзингиз танлаб қўясиз.</p>
-    ${cards || '<div class="empty">Фаол партия йўқ</div>'}
-    <div class="hint" style="margin-top:8px">Мақсад: соф фойда ${fmt(goal)} сўм/л${(cfg.net==null && base)?' (бутун давр ўртачаси)':''}${anyBase?'':' · ⚠ тўлиқ ой маълумоти йўқ, мақсадни киритинг'} ${role==='ceo'?`<button class="link-btn" onclick="bzBatchGoal()">ўзгартириш</button>`:''}</div>
-    ${done ? `<details style="margin-top:8px"><summary class="hint">Тугаган партиялар</summary>${done}</details>` : ''}
+    <div class="bzb-chips">${chips}</div>
+    ${tabs}
+    ${body}
+    <div class="hint" style="margin-top:10px">Мақсад: соф фойда ${fmt(goal)} сўм/л${(cfg.net==null && base)?' (бутун давр ўртачаси)':''}${anyBase?'':' · ⚠ тўлиқ ой маълумоти йўқ, мақсадни киритинг'} ${role==='ceo'?`<button class="link-btn" onclick="bzBatchGoal()">ўзгартириш</button>`:''}</div>
   </div>`;
 }
 function bzBatchGoal(){
