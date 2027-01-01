@@ -528,7 +528,7 @@ function injectVirtualBenzin(){
   if(!(branchesOn() && curBranch()==='mega')) return;
   const have = new Set(state.benzinEntries.map(e=>e.date));
   const days = [...new Set((state.pumpDaily||[]).map(r=>String(r.day).slice(0,10)))];
-  const virt = days.filter(d=>{ if(have.has(d)) return false; const covered = state.benzinEntries.some(en=>en.readings && en.readings._days && en.readings._days[d]); if(!covered) return true; const rem = pumpDayByFuel(d); return rem.totalL >= 1 || rem.totalS >= 1000; }).map(d=>({ id:'auto-'+d, date:d, readings:{_auto:true}, naqd:0, uzkard:0, xumo:0, operator_name:'Авто (колонка тизими)', virtual:true, branch:'mega' }));
+  const virt = days.filter(d=>{ const covered = state.benzinEntries.some(en=>en.readings && en.readings._days && en.readings._days[d]); if(!covered){ const legacy = state.benzinEntries.some(en=>String(en.date).slice(0,10)===d && !(en.readings && en.readings._days)); return !legacy; } const rem = pumpDayByFuel(d); return rem.totalL >= 1 || rem.totalS >= 1000; }).map(d=>({ id:'auto-'+d, date:d, readings:{_auto:true}, naqd:0, uzkard:0, xumo:0, operator_name:'Авто (колонка тизими)', virtual:true, branch:'mega' }));
   if(!virt.length) return;
   state.benzinEntries = state.benzinEntries.concat(virt).sort((a,b)=> a.date < b.date ? 1 : (a.date > b.date ? -1 : 0));
 }
